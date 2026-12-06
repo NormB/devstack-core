@@ -10,7 +10,8 @@
 #
 # Every entry expires. When one does, the scan goes red: re-scan the newest
 # tag of the image (trivy image --ignore-unfixed --severity CRITICAL <image>).
-# If it is clean, bump the image in docker-compose.yml and delete the entry.
+# If it is clean, bump the image (docker-compose.yml, or the FROM line of the
+# Dockerfile that uses it) and delete the entry.
 # If not, record the new check date and move expired_at forward.
 #
 # Re-checked 2026-12-05 with Trivy 0.74.0 (vulnerability DB of 2026-12-06;
