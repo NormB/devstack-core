@@ -24,7 +24,10 @@ module.exports = {
   testTimeout: 10000,
   verbose: true,
   moduleFileExtensions: ['ts', 'js', 'json'],
+  // TypeScript 6 loads no @types package unless `types` names it. The
+  // tests use the jest globals, which src/ must not see, so the jest types
+  // are added here on top of tsconfig.json instead of there.
   transform: {
-    '^.+\\.ts$': 'ts-jest'
+    '^.+\\.ts$': ['ts-jest', { tsconfig: { types: ['node', 'jest'] } }]
   }
 };
