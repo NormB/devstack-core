@@ -385,15 +385,14 @@ setup_intermediate_ca() {
 
     CSR=$(echo "$CSR_RESPONSE" | jq -r '.data.csr')
 
-    # Sign intermediate CA with root CA
+    # Sign intermediate CA with root CA. The CSR and certificate are PEM,
+    # with newlines, so jq builds these bodies: pasted into a JSON string
+    # as they are, the newlines make the body invalid and Vault rejects it.
     info "Signing Intermediate CA with Root CA..."
     SIGNED_CERT_RESPONSE=$(curl -sf -X POST \
       -H "X-Vault-Token: $VAULT_TOKEN" \
-      -d "{
-                \"csr\": \"$CSR\",
-                \"format\": \"pem_bundle\",
-                \"ttl\": \"$INT_CA_TTL\"
-            }" \
+      -d "$(jq -n --arg csr "$CSR" --arg ttl "$INT_CA_TTL" \
+        '{csr: $csr, format: "pem_bundle", ttl: $ttl}')" \
       "$VAULT_ADDR/v1/pki/root/sign-intermediate")
 
     SIGNED_CERT=$(echo "$SIGNED_CERT_RESPONSE" | jq -r '.data.certificate')
@@ -403,7 +402,7 @@ setup_intermediate_ca() {
     # Set the signed certificate
     curl -sf -X POST \
       -H "X-Vault-Token: $VAULT_TOKEN" \
-      -d "{\"certificate\": \"$SIGNED_CERT\"}" \
+      -d "$(jq -n --arg certificate "$SIGNED_CERT" '{certificate: $certificate}')" \
       "$VAULT_ADDR/v1/pki_int/intermediate/set-signed" > /dev/null
   else
     warn "Intermediate CA already exists, skipping generation"
@@ -603,6 +602,11 @@ store_service_credentials() {
         --arg admin_email "admin@devstack.local" \
         --argjson tls_enabled true \
         '{admin_user: $admin_user, admin_password: $admin_password, admin_email: $admin_email, tls_enabled: $tls_enabled}')
+      ;;
+    reference-api)
+      # No credentials of its own: it reads the other services' secrets.
+      # reference-apps/fastapi/init.sh reads tls_enabled from here.
+      creds_json=$(jq -n --argjson tls_enabled true '{tls_enabled: $tls_enabled}')
       ;;
   esac
 
