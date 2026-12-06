@@ -203,7 +203,7 @@ services:
 
   forgejo:
     profiles: ["minimal", "standard", "full"]
-    image: forgejo:1.21
+    image: forgejo:17
 
   redis-1:
     profiles: ["minimal", "standard", "full"]

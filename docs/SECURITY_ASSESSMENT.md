@@ -363,7 +363,7 @@ For production deployment, implement:
 postgres: postgres:18
 mysql: mysql:8.0.46
 redis: redis:7.4-alpine3.21
-vault: hashicorp/vault:1.21
+vault: hashicorp/vault:2.2
 ```
 
 #### 3.2 Read-Only Volume Mounts
@@ -439,18 +439,11 @@ cadvisor:
   privileged: true  # Required for container metrics
 ```
 
-⚠️ **CAP_ADD** - Vault uses IPC_LOCK capability
+⚠️ **NO_MLOCK** - Vault runs with mlock disabled and no added capabilities
 
-- **Location:** `docker-compose.yml:615`
-- **Service:** Vault
-- **Justification:** Prevents memory swapping (security best practice for secrets)
-- **Risk:** Minimal - standard Vault requirement
-
-```yaml
-vault:
-  cap_add:
-    - IPC_LOCK  # Prevent memory from being swapped to disk
-```
+- **Service:** Vault (`hashicorp/vault:2.2`)
+- **Configuration:** no `cap_add`; the server runs as the unprivileged `vault` user with `disable_mlock = true` (`configs/vault/vault.hcl`), HashiCorp's recommendation for its 2.x images
+- **Risk:** Vault memory can be swapped to disk; keep swap disabled or encrypted on the Docker host
 
 ### Recommendations
 

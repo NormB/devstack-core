@@ -24,10 +24,12 @@ default_lease_ttl = "168h"
 # Maximum lease duration: 30 days
 max_lease_ttl = "720h"
 
-# Disable mlock to avoid requiring IPC_LOCK capability in some environments
-# Note: IPC_LOCK is still added in docker-compose for security, but this allows
-# Vault to run without it if needed
-disable_mlock = false
+# mlock is off. Since 2.0.2 the official images run Vault as the unprivileged
+# vault user without the IPC_LOCK capability, and HashiCorp's recommendation
+# for them is disable_mlock = true with swap disabled or encrypted on the
+# host:
+# https://developer.hashicorp.com/vault/docs/v2.x/updates/important-changes#ipc_lock-requirement-removed
+disable_mlock = true
 
 # Log level
 log_level = "info"

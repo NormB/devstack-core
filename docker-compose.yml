@@ -732,18 +732,29 @@ services:
 
   vault:
     <<: *default-platform
-    image: hashicorp/vault:1.21
+    image: hashicorp/vault:2.2
     container_name: dev-vault
     restart: unless-stopped
 
     # PROFILE: NO PROFILE - Always starts (required for all profiles)
     # Secrets management and PKI infrastructure
 
+    # The 2.x images default to the unprivileged vault user. The container
+    # starts as root only for the two jobs below that need it: the chown of
+    # the data volume (a new named volume is created root-owned) and
+    # vault-auto-unseal.sh, which reads the 0600 keys file mounted from the
+    # host. The image's entrypoint then runs the server itself as the vault
+    # user (su-exec).
+    user: root
+
     environment:
       VAULT_ADDR: http://127.0.0.1:8200
       VAULT_API_ADDR: http://127.0.0.1:8200
       VAULT_KEYS_FILE: /vault-keys/keys.json
       SKIP_CHOWN: "true"
+      # The 2.x images ship without setcap; the server runs without
+      # IPC_LOCK and with disable_mlock (configs/vault/vault.hcl).
+      SKIP_SETCAP: "true"
 
     ports:
       - "8200:8200"
@@ -757,13 +768,6 @@ services:
     networks:
       vault-network: # Primary network - all services connect here
         ipv4_address: 172.20.1.5
-
-    # IPC_LOCK capability allows Vault to lock memory pages, preventing sensitive data
-    # (encryption keys, secrets) from being swapped to disk. This is critical for security
-    # as it ensures secrets remain in RAM and cannot be recovered from swap files.
-    # Reference: https://developer.hashicorp.com/vault/docs/configuration#disable_mlock
-    cap_add:
-      - IPC_LOCK
 
     entrypoint: >
       sh -c "

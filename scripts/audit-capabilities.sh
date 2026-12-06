@@ -29,22 +29,15 @@ echo ""
 echo -e "${BLUE}Containers with Linux Capabilities:${NC}"
 echo ""
 
-# Vault - IPC_LOCK
-echo -e "${GREEN}1. Vault (dev-vault)${NC}"
-echo "   Capability: IPC_LOCK"
-echo "   Purpose: Prevents memory pages from being swapped to disk"
-echo "   Security: Protects encryption keys and secrets in RAM"
-echo "   Reference: https://developer.hashicorp.com/vault/docs/configuration#disable_mlock"
-echo "   Location: docker-compose.yml:813-814"
-echo ""
-
 # cAdvisor - SYS_ADMIN, SYS_PTRACE
-echo -e "${GREEN}2. cAdvisor (dev-cadvisor)${NC}"
+# Vault has no added capability since the move to the 2.x image: it runs as
+# the unprivileged vault user with disable_mlock = true (configs/vault/vault.hcl).
+echo -e "${GREEN}1. cAdvisor (dev-cadvisor)${NC}"
 echo "   Capabilities: SYS_ADMIN, SYS_PTRACE"
 echo "   Purpose: Container resource monitoring and metrics collection"
 echo "   Security: Requires privileged access to read container statistics"
 echo "   Reference: https://github.com/google/cadvisor/blob/master/docs/runtime_options.md"
-echo "   Location: docker-compose.yml:1566-1568"
+echo "   Location: docker-compose.yml, cadvisor service (cap_add)"
 echo ""
 
 echo "════════════════════════════════════════════════════════════════════════════════"
@@ -52,7 +45,7 @@ echo "                      SECURITY RECOMMENDATIONS"
 echo "════════════════════════════════════════════════════════════════════════════════"
 echo ""
 
-echo "✓ Only 2 containers use Linux capabilities (minimal attack surface)"
+echo "✓ Only 1 container uses Linux capabilities (minimal attack surface)"
 echo "✓ All capabilities are documented with inline comments"
 echo "✓ Each capability is justified for specific functionality"
 echo ""
@@ -66,7 +59,6 @@ echo "  5. Test containers without capabilities first - only add if required"
 echo ""
 
 echo -e "${YELLOW}Capability Definitions:${NC}"
-echo "  - IPC_LOCK: Lock memory, prevent paging"
 echo "  - SYS_ADMIN: Perform system administration operations"
 echo "  - SYS_PTRACE: Trace arbitrary processes using ptrace(2)"
 echo ""

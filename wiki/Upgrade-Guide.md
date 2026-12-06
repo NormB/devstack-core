@@ -703,6 +703,59 @@ docker compose up -d redis-1 redis-2 redis-3
 
 **Time Estimate:** 5-10 minutes
 
+### Vault Upgrades
+
+#### Vault 1.21 → Vault 2.2
+
+**Changes:**
+
+- The 2.x images run Vault as the unprivileged `vault` user and ship without `setcap`, so the server no longer gets `IPC_LOCK`. `configs/vault/vault.hcl` sets `disable_mlock = true`, as HashiCorp recommends for these images; keep swap disabled or encrypted on the Docker host.
+- The container still starts as root, only to chown the data volume and to run `vault-auto-unseal.sh`, which reads the 0600 keys file in `~/.config/vault`. The entrypoint then starts the server as `vault`.
+- Vault 2.x reads the 1.21 file storage as it is and records the new version on first unseal. There is no way back to 1.21 on the same data, so take the backup first.
+
+**Upgrade Procedure:**
+
+1. **Backup** the `vault_data` volume and `~/.config/vault` (keys, root token, AppRole credentials, certificates).
+
+   ```bash
+   docker compose stop vault
+   docker run --rm -v "$(docker volume ls -q | grep '_vault_data$')":/data -v "$PWD":/backup \
+     alpine tar czf /backup/vault-data-backup.tgz -C /data .
+   cp -r ~/.config/vault ~/vault-backup-$(date +%Y%m%d)
+   ```
+
+2. **Update and restart:** `docker compose up -d vault`. The auto-unseal script unseals it as before; `docker logs dev-vault` ends with `Vault unsealed successfully`.
+
+3. **Verify** that services still authenticate: `./devstack vault-status`, then restart one AppRole service (for example `docker compose restart postgres`) and check that it becomes healthy.
+
+**Time Estimate:** 5 minutes
+
+### Forgejo Upgrades
+
+#### Forgejo 1.21 → Forgejo 17
+
+**Changes:**
+
+- Forgejo migrates its database on the first start of the new version. This is one-way.
+- The image's `s6-svscan` moved from `/bin` to `/usr/bin`; `configs/forgejo/Dockerfile` no longer names it and lets the image's entrypoint start it.
+
+**Upgrade Procedure:**
+
+1. **Backup** the `forgejo` PostgreSQL database and the `forgejo_data` volume.
+
+   ```bash
+   docker compose stop forgejo
+   docker exec dev-postgres pg_dump -U dev_admin -Fc forgejo > forgejo-db-backup.dump
+   docker run --rm -v "$(docker volume ls -q | grep '_forgejo_data$')":/data -v "$PWD":/backup \
+     alpine tar czf /backup/forgejo-data-backup.tgz -C /data .
+   ```
+
+2. **Rebuild and start:** `docker compose up -d --build forgejo`, then wait for it to report healthy.
+
+3. **Verify:** `docker exec -u git dev-forgejo forgejo doctor check --all` reports every check `OK`. On a database first created by 1.21, the startup log may warn that two `package_cleanup_rule` columns are BIGINT where Forgejo now expects INTEGER; Forgejo runs with that.
+
+**Time Estimate:** 5-10 minutes
+
 ---
 
 ## Profile Migration

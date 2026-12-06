@@ -29,8 +29,8 @@ Detailed documentation for all DevStack Core services including infrastructure, 
 | **Redis Cluster** | 7.4-alpine | 6379 (non-TLS), 6390 (TLS), 16379 (cluster bus) | Distributed cache (3 nodes) | redis-cli ping |
 | **RabbitMQ** | 4.3-management-alpine | 5672, 15672 | Message queue + UI | rabbitmq-diagnostics |
 | **MongoDB** | 8.0 | 27017 | NoSQL database | mongosh ping |
-| **Forgejo** | 1.21.11-0 | 3000, 2222 | Self-hosted Git server | curl /api/healthz |
-| **Vault** | 1.21 | 8200 | Secrets management | wget /sys/health |
+| **Forgejo** | 17.0.2 | 3000, 2222 | Self-hosted Git server | curl /api/healthz |
+| **Vault** | 2.2 | 8200 | Secrets management | wget /sys/health |
 
 ### Observability Stack
 
@@ -765,7 +765,7 @@ mongodb://dev_admin:password@localhost:27017/dev_database?authSource=admin
 
 **Configuration:**
 
-- Image: `codeberg.org/forgejo/forgejo:1.21.11-0`
+- Image: `codeberg.org/forgejo/forgejo:17.0.2` (base of `configs/forgejo/Dockerfile`)
 - Uses PostgreSQL for metadata storage
 - Git data stored in Docker volume (`forgejo_data`)
 - SSH port mapped to 2222 (to avoid conflict with Mac's SSH on 22)
