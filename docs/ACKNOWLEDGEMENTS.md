@@ -159,7 +159,7 @@ This project is made possible by the excellent open-source software and tools cr
 ### Grafana
 
 **Project**: Grafana
-**Version**: 12.4.10
+**Version**: 12.4.16
 **Website**: <https://grafana.com/>
 **License**: AGPL-3.0
 **Purpose**: Metrics visualization and dashboarding platform

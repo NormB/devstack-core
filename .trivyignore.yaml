@@ -13,14 +13,13 @@
 # If it is clean, bump the image in docker-compose.yml and delete the entry.
 # If not, record the new check date and move expired_at forward.
 #
-# Re-checked 2026-10-22 with Trivy 0.74.0 (linux/amd64, the CI runner's
-# platform) against postgres:18, mongo:8.3, mysql:8.0.46, mysql:8.4.13,
-# mysql:9.7.4, hashicorp/vault:1.21, hashicorp/vault:2.2 and
-# ghcr.io/google/cadvisor:v0.60.6. That check removed the golang.org/x/crypto
-# entry (CVE-2026-56854; no image carries it any more) and the cadvisor paths:
-# cadvisor moved its images to ghcr.io/google/cadvisor (v0.56.0 release
-# notes); the gcr.io image stops at v0.55.1, the ghcr.io images start at
-# v0.57.0, and v0.60.6 scans clean.
+# Re-checked 2026-12-05 with Trivy 0.74.0 (vulnerability DB of 2026-12-06;
+# linux/amd64, the CI runner's platform) against the newest tag of each line:
+# postgres:18 (18.7), mongo:8.3 (8.3.17), mysql:8.0.46, mysql:8.4 (8.4.13.1),
+# mysql:9.7 (9.7.4.1), hashicorp/vault:1.21 (1.21.4) and hashicorp/vault:2.2
+# (2.2.2). The gosu and certifi findings are in every one of those newest
+# tags, so their entries moved forward. The vault entries did not: see the
+# note above them.
 
 vulnerabilities:
   - id: CVE-2025-68121
@@ -31,11 +30,15 @@ vulnerabilities:
       the official postgres, mysql and mongo images ship is built with older
       Go, in the newest tag of every one of them; the fix lands when upstream
       rebuilds gosu.
-    expired_at: 2026-11-30
+    expired_at: 2027-01-15
 
   # Vault: the hashicorp/vault:1.21 tag was last published 2026-03-05 and
   # carries the four entries below; hashicorp/vault:2.2 scans clean. Clearing
   # them means the major move to 2.x (see the open vault pull request).
+  # Left expired on 2026-12-05, because a clean image exists: the 2.x images
+  # run as the vault user and ship without setcap, so with this repository's
+  # vault service unchanged 2.2 does not start (the chown of /vault/data and
+  # mlock both fail). The move needs that settled first.
   - id: CVE-2026-31789
     paths:
       - "hashicorp/vault:1.21 (alpine 3.23.3)"
@@ -68,20 +71,23 @@ vulnerabilities:
       Vault release.
     expired_at: 2026-11-30
 
-  # Checked 2026-10-22 with Trivy 0.74.0 (linux/amd64): mysql:8.0.46,
-  # mysql:8.4.13 and mysql:9.7.4 all ship certifi 2026.2.25 in MySQL Shell.
-  # 8.0.46 is the last 8.0 tag (published 2026-05-05); the 8.0 line gets no
-  # more images, so on expiry the fix for this repository is a move to a
-  # maintained line (8.4 or 9.7, see the open mysql pull request), once that
-  # line's newest tag scans clean.
-  - id: GHSA-6q48-6c7w-9gw2
+  # Checked 2026-12-05 with Trivy 0.74.0 (linux/amd64): mysql:8.0.46,
+  # mysql:8.4 (8.4.13.1) and mysql:9.7 (9.7.4.1) all ship certifi 2026.2.25
+  # in MySQL Shell. 8.0.46 is the last 8.0 tag (published 2026-05-05); the
+  # 8.0 line gets no more images, so on expiry the fix for this repository is
+  # a move to a maintained line (8.4 or 9.7, see the open mysql pull
+  # request), once that line's newest tag scans clean. Trivy's database now
+  # reports this advisory as CVE-2026-144304, with GHSA-6q48-6c7w-9gw2 (the
+  # id this entry had) as its alias; the ignore file matches the primary id
+  # only.
+  - id: CVE-2026-144304
     paths:
       - "usr/lib/mysqlsh/lib/python3.13/site-packages/certifi-2026.2.25.dist-info/METADATA"
     statement: >-
       certifi, fixed in 2026.10.19: it removes the emSign root CAs. Bundled
       with MySQL Shell in every newest mysql tag, which were built before
       that release; the fix lands when Oracle rebuilds the images.
-    expired_at: 2026-11-30
+    expired_at: 2027-01-15
 
   # Repository (fs) scan. This advisory has no fixed version: it marks the
   # golang.org/x/crypto/openpgp packages as unmaintained in every release of

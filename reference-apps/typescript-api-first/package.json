@@ -20,33 +20,33 @@
   "author": "DevStack Core Team",
   "license": "MIT",
   "dependencies": {
-    "amqplib": "^2.2.0",
+    "amqplib": "^2.4.3",
     "cors": "^2.8.6",
     "express": "^5.3.0",
     "helmet": "^8.3.0",
     "js-yaml": "^4.1.1",
-    "mongodb": "^7.7.0",
-    "mysql2": "^3.24.6",
+    "mongodb": "^7.9.1",
+    "mysql2": "^3.26.0",
     "node-vault": "^0.13.0",
     "pg": "^8.23.1",
     "prom-client": "^15.1.0",
-    "redis": "^6.3.0",
+    "redis": "^6.4.0",
     "winston": "^3.19.0"
   },
   "devDependencies": {
-    "@openapitools/openapi-generator-cli": "^2.41.0",
-    "@types/amqplib": "^0.10.1",
+    "@openapitools/openapi-generator-cli": "^2.44.0",
+    "@types/amqplib": "^2.2.1",
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.6",
     "@types/jest": "^30.0.0",
-    "@types/node": "^26.6.5",
+    "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
     "@types/supertest": "^7.2.1",
     "jest": "^30.5.2",
-    "supertest": "^7.3.1",
+    "supertest": "^7.3.2",
     "ts-jest": "^29.4.15",
     "ts-node": "^10.9.2",
-    "typescript": "^5.3.3"
+    "typescript": "^6.0.3"
   },
   "overrides": {
     "js-yaml": "^4.1.1"
