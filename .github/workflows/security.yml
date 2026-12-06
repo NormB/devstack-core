@@ -105,13 +105,22 @@ jobs:
           curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin v0.74.0
 
           echo ""
-          echo "Extracting Docker images from docker-compose.yml..."
+          echo "Extracting Docker images from docker-compose.yml and the Dockerfiles..."
 
           # Get unique images from docker-compose.yml (resolve env vars to defaults)
-          images=$(grep -E "^\s+image:" docker-compose.yml | \
+          compose_images=$(grep -E "^\s+image:" docker-compose.yml | \
             sed 's/.*image:\s*//' | \
-            sed 's/\${[^:]*:-\([^}]*\)}/\1/g' | \
-            sort -u)
+            sed 's/\${[^:]*:-\([^}]*\)}/\1/g')
+
+          # Services built from a Dockerfile have no image: line. Scan the
+          # base of each Dockerfile's last stage, the image that ships; the
+          # earlier stages are build-only.
+          dockerfile_images=$(git ls-files '*Dockerfile' | while read -r dockerfile; do
+            grep -E '^FROM[[:space:]]' "$dockerfile" | tail -n 1 | \
+              sed -E 's/^FROM[[:space:]]+(--[^[:space:]]+[[:space:]]+)*([^[:space:]]+).*/\2/'
+          done)
+
+          images=$(printf '%s\n%s\n' "$compose_images" "$dockerfile_images" | sort -u)
 
           echo "Found images:"
           echo "$images"
