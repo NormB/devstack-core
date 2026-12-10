@@ -1212,7 +1212,7 @@ services:
 
   grafana:
     <<: *default-platform
-    image: grafana/grafana:12.4.16
+    image: grafana/grafana:13.3.2
     container_name: dev-grafana
     restart: unless-stopped
 
