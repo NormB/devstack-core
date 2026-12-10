@@ -74,7 +74,7 @@ x-redis-common: &redis-common
 # =============================================================================
 x-redis-exporter-common: &redis-exporter-common
   <<: *default-platform
-  image: oliver006/redis_exporter:v1.97.0-alpine
+  image: oliver006/redis_exporter:v1.99.0-alpine
   restart: unless-stopped
   entrypoint: ["/init/init.sh"]
   environment: &redis-exporter-env
@@ -1272,7 +1272,7 @@ services:
 
   loki:
     <<: *default-platform
-    image: grafana/loki:3.7.10
+    image: grafana/loki:3.7.11
     container_name: dev-loki
     restart: unless-stopped
 
