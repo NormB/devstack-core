@@ -1,6 +1,6 @@
-fastapi==0.165.0
-uvicorn[standard]==0.55.0
-pydantic-settings==2.16.3
+fastapi==0.165.2
+uvicorn[standard]==0.56.0
+pydantic-settings==2.16.4
 slowapi==0.1.10  # Rate limiting
 pybreaker==1.4.1  # Circuit breaker
 
