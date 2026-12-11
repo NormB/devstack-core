@@ -1,0 +1,44 @@
+# DevStack Core - Code Owners
+# These owners will be requested for review when someone opens a PR
+# that modifies code they own.
+#
+# See: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# Default owners for everything in the repo
+* @NormB
+
+# Core infrastructure
+docker-compose.yml @NormB
+profiles.yaml @NormB
+.env.example @NormB
+
+# Scripts and CLI
+scripts/ @NormB
+devstack @NormB
+
+# Reference Applications
+reference-apps/fastapi/ @NormB
+reference-apps/fastapi-api-first/ @NormB
+reference-apps/golang/ @NormB
+reference-apps/nodejs/ @NormB
+reference-apps/rust/ @NormB
+reference-apps/typescript-api-first/ @NormB
+reference-apps/shared/ @NormB
+
+# Service Configurations
+configs/vault/ @NormB
+configs/postgres/ @NormB
+configs/redis/ @NormB
+configs/grafana/ @NormB
+configs/prometheus/ @NormB
+
+# Documentation
+docs/ @NormB
+*.md @NormB
+
+# CI/CD and GitHub configuration
+.github/ @NormB
+
+# Security-sensitive files
+.gitleaks.toml @NormB
+.secrets.baseline @NormB

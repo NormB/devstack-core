@@ -113,6 +113,11 @@ This directory contains comprehensive documentation for the DevStack Core projec
   - Scaling considerations
   - Architectural patterns
 
+- **[adr/](./adr/README.md)** - Architecture Decision Records
+  - [ADR-0001](./adr/0001-use-vault-for-secrets.md): Vault for secrets management
+  - [ADR-0002](./adr/0002-network-segmentation.md): Four-tier network segmentation
+  - [ADR-0003](./adr/0003-profile-based-deployment.md): Profile-based service deployment
+
 ### Operational Guides
 
 - **[SERVICE_CATALOG.md](./SERVICE_CATALOG.md)** - Complete service reference (NEW)
