@@ -24,6 +24,8 @@ appendonly.aof
 # Backups
 backups/
 *.sql
+# ...but not the database's first-start scripts (/docker-entrypoint-initdb.d)
+!configs/postgres/*.sql
 *.tar.gz
 *.archive
 *.dump

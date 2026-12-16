@@ -149,10 +149,10 @@ A: Edit `docker-compose.yml`:
 
 ```yaml
 # Change
-image: postgres:18
+image: malisper/pgrust:v0.4-beta
 
 # To (for example, a future version)
-image: postgres:19
+image: malisper/pgrust:v0.5-beta
 
 # Then
 docker compose pull postgres

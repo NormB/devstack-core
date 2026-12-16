@@ -76,7 +76,10 @@ All 5 implementations demonstrate identical core functionality with language-spe
 
 **Configuration:**
 
-- Image: `postgres:18` (Debian-based, ARM64 native)
+- Image: `malisper/pgrust:v0.4-beta` — [pgrust](https://github.com/malisper/pgrust), a PostgreSQL-compatible server written in Rust (PostgreSQL 18 wire protocol, `version()` reports `PostgreSQL 18.6 (pgrust 0.4-beta …)`). Debian-based, ARM64 and AMD64; it ships the official image's entrypoint, environment variables, `psql`, `pg_isready` and `initdb`, so the Vault wrapper and clients are unchanged.
+  - **Beta:** pgrust's own documentation says it is not production-ready; check anything beyond the bundled services (PgBouncer, Forgejo, the reference APIs) against it before relying on it.
+  - Data volume `pgrust_data`, mounted at pgrust's `PGDATA` (`/var/lib/postgresql/data`). Databases from the former `postgres:18` service are not read from `postgres_data`; move them with `pg_dumpall` and `psql` (see [Upgrade Guide](UPGRADE_GUIDE.md)).
+  - `configs/postgres/01-create-forgejo-db.sql` creates the `forgejo` database on the first start against an empty volume.
 - **Credentials:** Auto-fetched from Vault at startup via `configs/postgres/scripts/init.sh`
   - Stored in Vault at `secret/postgres`
   - Fields: `user`, `password`, `database`

@@ -199,7 +199,7 @@ services:
   # MINIMAL PROFILE
   postgres:
     profiles: ["minimal", "standard", "full"]
-    image: postgres:18
+    image: malisper/pgrust:v0.4-beta
 
   forgejo:
     profiles: ["minimal", "standard", "full"]

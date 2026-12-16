@@ -900,7 +900,7 @@ host    all             all             172.20.0.0/16           md5
 
 ```bash
 docker compose stop postgres
-docker volume rm devstack-core_postgres_data
+docker volume rm devstack-core_pgrust_data
 docker compose up -d postgres
 ```
 

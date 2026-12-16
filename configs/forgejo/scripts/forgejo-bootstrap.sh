@@ -200,10 +200,14 @@ run_installation() {
   # shellcheck disable=SC2064 # expand now: tmpfile is local and out of scope when the trap runs
   trap "rm -f $tmpfile" EXIT
 
-  # Write POST data to temp file
-  cat > "$tmpfile" << EOF
+  # Write POST data to temp file. The command substitution drops the
+  # heredoc's trailing newline, which would otherwise end up in admin_email
+  # and fail the installer's e-mail check.
+  printf "%s" "$(
+    cat << EOF
 db_type=postgres&db_host=${DB_HOST}&db_user=${DB_USER}&db_passwd=${encoded_db_pass}&db_name=${DB_NAME}&ssl_mode=disable&db_schema=&charset=utf8&db_path=%2Fdata%2Fgitea%2Fgitea.db&app_name=Forgejo%3A+Beyond+coding.+We+forge.&repo_root_path=%2Fdata%2Fgit%2Frepositories&lfs_root_path=%2Fdata%2Fgit%2Flfs&run_user=git&domain=${SERVER_DOMAIN}&ssh_port=22&http_port=3000&app_url=${ROOT_URL}&log_root_path=%2Fdata%2Fgitea%2Flog&smtp_addr=&smtp_port=&smtp_from=&smtp_user=&smtp_passwd=&enable_federated_avatar=on&enable_open_id_sign_in=on&enable_open_id_sign_up=on&default_allow_create_organization=on&default_enable_timetracking=on&no_reply_address=noreply.${SERVER_DOMAIN}&password_algorithm=pbkdf2&admin_name=${ADMIN_USER}&admin_passwd=${encoded_admin_pass}&admin_confirm_passwd=${encoded_admin_pass}&admin_email=${ADMIN_EMAIL}
 EOF
+  )" > "$tmpfile"
 
   # Submit installation using POST file (prevents credential exposure)
   wget -qO- --post-file="$tmpfile" http://localhost:3000/ > /dev/null 2>&1 || {
