@@ -146,7 +146,7 @@ networks:
       com.docker.network.bridge.name: br-obs
 
 volumes:
-  postgres_data:
+  pgrust_data:
   mysql_data:
   redis_1_data:
   redis_2_data:
@@ -161,9 +161,15 @@ volumes:
 
 services:
   # ===========================================================================
-  # POSTGRESQL - Git Storage & Local Development ONLY
+  # POSTGRESQL (pgrust) - Git Storage & Local Development ONLY
   # ===========================================================================
-  # This PostgreSQL instance is for:
+  # The server is pgrust (malisper/pgrust), a PostgreSQL-compatible server
+  # written in Rust that speaks the PostgreSQL 18 wire protocol and ships the
+  # official image's entrypoint, psql, pg_isready and initdb. The service keeps
+  # the name `postgres` so clients (pgbouncer, Forgejo, reference apps) are
+  # unchanged. pgrust is beta software and not production-ready.
+  #
+  # This PostgreSQL-compatible instance is for:
   #   1. Forgejo (Git server) - primary use case
   #   2. Local development and testing
   #
@@ -177,7 +183,7 @@ services:
 
   postgres:
     <<: *default-platform
-    image: postgres:18
+    image: malisper/pgrust:v0.4-beta
     container_name: dev-postgres
     restart: unless-stopped
 
@@ -207,7 +213,11 @@ services:
       - "${POSTGRES_HOST_PORT:-5432}:5432"
 
     volumes:
-      - postgres_data:/var/lib/postgresql
+      # pgrust's PGDATA is /var/lib/postgresql/data and the image declares it
+      # a VOLUME, so the named volume goes there (mounting the parent would
+      # leave the data in an anonymous volume). The volume is new: a
+      # postgres:18 data directory is not reused; dump and restore instead.
+      - pgrust_data:/var/lib/postgresql/data
       - ./configs/postgres:/docker-entrypoint-initdb.d:ro
       - ./configs/postgres/scripts/init-approle.sh:/init/init-approle.sh:ro
       - *init-library
