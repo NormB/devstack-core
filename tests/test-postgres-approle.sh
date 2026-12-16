@@ -228,7 +228,7 @@ test_approle_auth_logs() {
 test_db_connection() {
   local test_name="Database connection works with AppRole credentials"
 
-  if docker compose exec -T postgres psql -U devuser -d devdb -c "SELECT 1" > /dev/null 2>&1; then
+  if docker compose exec -T postgres psql -U dev_admin -d dev_database -c "SELECT 1" > /dev/null 2>&1; then
     print_result "$test_name" "PASS" "Connection successful"
   else
     print_result "$test_name" "FAIL" "Connection failed"
@@ -240,14 +240,14 @@ test_db_operations() {
   local test_name="Database operations work (CREATE, INSERT, SELECT, DROP)"
 
   # Create test table
-  if ! docker compose exec -T postgres psql -U devuser -d devdb -c \
+  if ! docker compose exec -T postgres psql -U dev_admin -d dev_database -c \
     "CREATE TABLE IF NOT EXISTS approle_test (id SERIAL PRIMARY KEY, message TEXT);" > /dev/null 2>&1; then
     print_result "$test_name" "FAIL" "Failed to create table"
     return
   fi
 
   # Insert test data
-  if ! docker compose exec -T postgres psql -U devuser -d devdb -c \
+  if ! docker compose exec -T postgres psql -U dev_admin -d dev_database -c \
     "INSERT INTO approle_test (message) VALUES ('AppRole authentication works!');" > /dev/null 2>&1; then
     print_result "$test_name" "FAIL" "Failed to insert data"
     return
@@ -255,7 +255,7 @@ test_db_operations() {
 
   # Select test data
   local result
-  result=$(docker compose exec -T postgres psql -U devuser -d devdb -t -c \
+  result=$(docker compose exec -T postgres psql -U dev_admin -d dev_database -t -c \
     "SELECT message FROM approle_test WHERE message LIKE '%AppRole%';" 2>&1 | tr -d '[:space:]') || true
 
   if [ "$result" != "AppRoleauthenticationworks!" ]; then
@@ -264,7 +264,7 @@ test_db_operations() {
   fi
 
   # Drop test table
-  if ! docker compose exec -T postgres psql -U devuser -d devdb -c \
+  if ! docker compose exec -T postgres psql -U dev_admin -d dev_database -c \
     "DROP TABLE approle_test;" > /dev/null 2>&1; then
     print_result "$test_name" "FAIL" "Failed to drop table"
     return
