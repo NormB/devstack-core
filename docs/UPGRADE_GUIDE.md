@@ -472,14 +472,38 @@ docker exec -i dev-postgres psql -U dev_admin < backup-pg16.sql
 
 ---
 
-#### PostgreSQL 18 → PostgreSQL 19 (future)
+#### PostgreSQL 18 → pgrust 0.4-beta
+
+The `postgres` service runs `malisper/pgrust:v0.4-beta`, a PostgreSQL 18-compatible server written in Rust, instead of `postgres:18`. The service name, container name (`dev-postgres`), port, Vault credentials and TLS setup are unchanged. pgrust is beta software; its documentation says it is not production-ready.
+
+The data volume changed: pgrust keeps its data in a new volume, `pgrust_data`, at `/var/lib/postgresql/data`. The old `postgres_data` volume is left untouched and is not read. To carry databases over, dump them before switching and load the dump afterwards:
+
+```bash
+# 1. With the old postgres:18 service still running
+docker exec dev-postgres pg_dumpall -U dev_admin > postgres18-all.sql
+
+# 2. Switch (pull the branch), then start the new service on its empty volume
+docker compose up -d postgres
+
+# 3. Load the dump; "already exists" errors for dev_admin, dev_database and forgejo are expected
+docker exec -i dev-postgres psql -U dev_admin -d postgres < postgres18-all.sql
+
+# 4. Once everything works, the old volume can go
+docker volume rm devstack-core_postgres_data
+```
+
+A fresh volume gets an empty `forgejo` database from `configs/postgres/01-create-forgejo-db.sql`, which is why the dump's `CREATE DATABASE forgejo` reports that it already exists; psql then loads the dump's Forgejo tables into it.
+
+---
+
+#### pgrust → a later pgrust or PostgreSQL release (future)
 
 **Preparation Steps:**
 
-1. Review PostgreSQL 19 release notes
+1. Review the release notes
 2. Test migration in separate environment
 3. Update compatibility views if needed
-4. Follow same backup/restore procedure
+4. Follow the same dump/restore procedure
 
 ---
 

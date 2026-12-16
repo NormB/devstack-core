@@ -360,7 +360,7 @@ For production deployment, implement:
 ✅ **All container images use specific versions**
 
 ```yaml
-postgres: postgres:18
+postgres: malisper/pgrust:v0.4-beta
 mysql: mysql:8.0.46
 redis: redis:7.4-alpine3.21
 vault: hashicorp/vault:2.2
