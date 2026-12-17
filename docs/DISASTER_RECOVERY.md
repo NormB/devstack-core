@@ -411,14 +411,14 @@ export VAULT_TOKEN=$(cat ~/.config/vault/root-token)
 docker compose stop postgres
 
 # 2. Backup current state (even if corrupted)
-docker run --rm -v devstack-core_pgrust_data:/data -v $(pwd):/backup \
+docker run --rm -v devstack-core_postgres-data:/data -v $(pwd):/backup \
   alpine tar czf /backup/postgres-corrupted-$(date +%Y%m%d-%H%M%S).tar.gz /data
 
 # 3. Remove corrupted volume
-docker volume rm devstack-core_pgrust_data
+docker volume rm devstack-core_postgres-data
 
 # 4. Recreate volume
-docker volume create devstack-core_pgrust_data
+docker volume create devstack-core_postgres-data
 
 # 5. Start PostgreSQL (will create fresh database)
 docker compose start postgres
@@ -704,7 +704,7 @@ cp -r ~/.config/vault ~/vault-test-backup
 ./devstack.sh stop
 
 # 3. Simulate data loss
-docker volume rm devstack-core_pgrust_data
+docker volume rm devstack-core_postgres-data
 
 # 4. Follow recovery procedures
 # (see "Database Corruption" section)

@@ -206,7 +206,7 @@ diff .env backups/20251114_manual/env_backup
 ```bash
 # 1. Remove corrupted volumes
 docker volume rm devstack-core_vault_data
-docker volume rm devstack-core_pgrust_data
+docker volume rm devstack-core_postgres_data
 docker volume rm devstack-core_mysql_data
 docker volume rm devstack-core_mongodb_data
 # ... (repeat for all volumes)

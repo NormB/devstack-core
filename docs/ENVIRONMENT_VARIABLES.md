@@ -95,7 +95,7 @@ vault kv get -field=password secret/postgres
 
 ### PostgreSQL
 
-pgrust (`malisper/pgrust`, a PostgreSQL 18-compatible server; beta) with PgBouncer connection pooling.
+PostgreSQL 18 with PgBouncer connection pooling.
 
 #### Credentials (Vault-Managed)
 
