@@ -98,7 +98,7 @@ Each service in `docker-compose.yml` has a `profiles:` key that determines which
 services:
   postgres:
     profiles: ["minimal", "standard", "full"]
-    image: malisper/pgrust:v0.4-beta
+    image: postgres:18
     # ... rest of configuration
 ```
 

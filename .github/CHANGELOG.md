@@ -73,11 +73,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **The `postgres` service runs pgrust instead of PostgreSQL 18**
-  - Image `postgres:18` → `malisper/pgrust:v0.4-beta`, a PostgreSQL 18-compatible server written in Rust; pgrust is beta and its documentation says it is not production-ready
-  - Service name, container name, port, Vault AppRole credentials and TLS setup are unchanged; PgBouncer, Forgejo and the reference APIs connect as before
-  - Data moves to a new volume, `pgrust_data`, mounted at pgrust's `PGDATA` (`/var/lib/postgresql/data`); the old `postgres_data` volume is not read. `docs/UPGRADE_GUIDE.md` describes the dump and restore
-
 - **Updated network IPs to reflect 4-tier segmentation architecture**
   - Redis cluster IPs: 172.20.0.13/16/17 → 172.20.2.13/16/17 (data network)
   - Updated across all documentation: `docs/REDIS.md`, `docs/SERVICES.md`, `docs/ENVIRONMENT_VARIABLES.md`

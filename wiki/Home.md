@@ -186,7 +186,7 @@ curl -X POST $VAULT_ADDR/v1/auth/approle/login \
 | Service | Purpose | Access |
 |---------|---------|--------|
 | **HashiCorp Vault** | Secrets management + PKI | localhost:8200 |
-| **PostgreSQL (pgrust, beta)** | Primary relational database (PostgreSQL 18-compatible) | localhost:5432 |
+| **PostgreSQL 18** | Primary relational database | localhost:5432 |
 | **PgBouncer** | PostgreSQL connection pooling | localhost:6432 |
 | **MySQL 8.0.46** | Legacy application support | localhost:3306 |
 | **MongoDB 8.0** | NoSQL document database | localhost:27017 |
@@ -363,7 +363,7 @@ DevStack Core runs **entirely on your local Mac** with no cloud provider service
 
 **🎮 Full Environment Control:**
 
-- Version lock all services (pgrust 0.4-beta, Redis 7.4, etc.)
+- Version lock all services (PostgreSQL 18, Redis 7.4, etc.)
 - Experiment freely without affecting shared infrastructure
 - Easy reset and reproduction (`./devstack reset`)
 

@@ -87,17 +87,17 @@ its tag so it cannot fall behind those pins.
 
 ### 2. PostgreSQL
 
-- **Image:** `malisper/pgrust`
-- **Purpose:** Primary relational database (pgrust, a PostgreSQL 18-compatible server; beta)
+- **Image:** `postgres`
+- **Purpose:** Primary relational database
 - **Profile:** minimal, standard, full
 - **Network:** data-network (172.20.2.10)
 - **Ports:** 5432 (PostgreSQL)
 - **AppRole:** ✅ Yes (`/vault-approles/postgres`)
 - **TLS:** Dual-mode (ssl=on, accepts both)
 - **Init Script:** `configs/postgres/scripts/init-approle.sh`
-- **Health Check:** `pg_isready -U dev_admin`
+- **Health Check:** `pg_isready -U devuser -d devdb`
 - **Dependencies:** Vault
-- **Data Volume:** `pgrust_data`
+- **Data Volume:** `postgres_data`
 - **Credentials:** Stored in Vault at `secret/postgres`
 
 ### 3. PgBouncer

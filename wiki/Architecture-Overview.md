@@ -1215,7 +1215,7 @@ COLIMA_CPU=8 COLIMA_MEMORY=16 COLIMA_DISK=100 ./devstack.sh start
 
 **Named Volumes (Persistent):**
 
-- `pgrust_data` - PostgreSQL (pgrust) database files
+- `postgres_data` - PostgreSQL database files
 - `mysql_data` - MySQL database files
 - `mongodb_data` - MongoDB database files
 - `redis_data_1/2/3` - Redis persistence (3 volumes)
