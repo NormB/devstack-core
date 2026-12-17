@@ -73,6 +73,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The `postgres` service runs PostgreSQL 18 again instead of pgrust**
+  - Image `malisper/pgrust:v0.4-beta` → `postgres:18`; the pgrust beta is no longer used
+  - Data returns to the `postgres_data` volume, mounted at `/var/lib/postgresql`; the `pgrust_data` volume is not read, so data kept there must be dumped and restored
+  - Service name, container name, port, Vault AppRole credentials and TLS setup are unchanged
+
 - **Updated network IPs to reflect 4-tier segmentation architecture**
   - Redis cluster IPs: 172.20.0.13/16/17 → 172.20.2.13/16/17 (data network)
   - Updated across all documentation: `docs/REDIS.md`, `docs/SERVICES.md`, `docs/ENVIRONMENT_VARIABLES.md`
