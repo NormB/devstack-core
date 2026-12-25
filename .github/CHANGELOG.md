@@ -73,6 +73,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Grafana 12.4.16 → 13.3.2**
+  - On its first start Grafana 13 moves folders and dashboards to a new storage format in `grafana_data`; to return to version 12, restore a copy of that volume made before the upgrade
+  - The provisioned datasources and dashboards need no change
+
+- **The Python clients in `tests/` need Python 3.11 or newer** (was 3.9)
+  - The fixed dnspython releases do not support older versions; uv downloads a suitable Python when the system has none
+
 - **The `postgres` service runs PostgreSQL 18 again instead of pgrust**
   - Image `malisper/pgrust:v0.4-beta` → `postgres:18`; the pgrust beta is no longer used
   - Data returns to the `postgres_data` volume, mounted at `/var/lib/postgresql`; the `pgrust_data` volume is not read, so data kept there must be dumped and restored
@@ -121,6 +128,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Only `README.md` and `CLAUDE.md` remain in project root (per project standards)
 
 ### Security
+
+- **Fixed versions of the dependencies with open advisories**
+  - axios 1.23.0, klauspost/compress 1.20.2 and dnspython 2.9.2
+  - minimatch and glob in the Node.js and TypeScript reference APIs, by `overrides` in `package.json`: jest and nodemon still ask for older versions
+  - The Rust reference API no longer builds the `cookie` crate; none of its handlers use cookies
 
 - **Completed AppRole authentication migration for all services (100% complete)**
   - Migrated all 7 services (9 instances) from Vault root token to AppRole authentication

@@ -4,7 +4,9 @@ version = "1.1.0"
 edition = "2021"
 
 [dependencies]
-actix-web = "4.13"
+# The default features without "cookies": no handler uses cookies, and the
+# feature pulls in cookie 0.16, which has no fix for GHSA-8wcq-xq25-7fhm.
+actix-web = { version = "4.13", default-features = false, features = ["macros", "compress-brotli", "compress-gzip", "compress-zstd", "http2", "unicode", "compat", "ws"] }
 actix-cors = "0.7"
 tokio = { version = "1.50", features = ["full"] }
 serde = { version = "1.0", features = ["derive"] }

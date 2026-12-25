@@ -2,7 +2,7 @@
 name = "devstack-core-tests"
 version = "0.1.0"
 description = "Test suite for DevStack Core with Vault integration"
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 dependencies = [
     "psycopg2-binary>=2.9.0",
     "mysql-connector-python>=8.0.0",

@@ -12,7 +12,7 @@
 #
 # Dependencies:
 #   - uv (Python package manager)
-#   - python3 (>= 3.8)
+#   - python3 (>= 3.11; uv downloads one if the system has an older version)
 #   - Docker (for running tests)
 #
 # Exit Codes:
