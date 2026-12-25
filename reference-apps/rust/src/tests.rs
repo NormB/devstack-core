@@ -3,7 +3,9 @@
 
 #[cfg(test)]
 mod api_tests {
-    use super::super::*;
+    use crate::metrics::{metrics, register_metrics};
+    use crate::models::{AllHealthResponse, ApiInfo, HealthResponse};
+    use crate::routes::*;
     use actix_web::{http::StatusCode, test, web, App};
     use serde_json::json;
 

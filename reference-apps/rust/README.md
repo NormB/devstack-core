@@ -105,8 +105,9 @@
 
 ### Implementation Highlights
 
-- **1,667 lines** of production-ready Rust code in `src/main.rs`
-- **647 lines** of comprehensive tests in `src/tests.rs`
+- Code split by concern: `src/main.rs` (server setup and routing), `src/routes/` (one module per endpoint group),
+  `src/services/vault.rs` (Vault client), `src/models.rs` (request/response types), `src/metrics.rs`, `src/config.rs`
+- Unit tests in `src/tests.rs`
 - **Zero unsafe code** - 100% safe Rust
 - **Zero unwrap() calls** in production paths (per CLAUDE.md guidelines)
 - **Type-safe** - Compile-time guarantees prevent entire classes of bugs
