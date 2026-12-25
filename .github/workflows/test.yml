@@ -301,6 +301,13 @@ jobs:
       - name: Test scripts/add-profile-labels.py
         run: bash tests/test-add-profile-labels.sh
 
+      # --locked fails when tests/uv.lock does not match tests/pyproject.toml,
+      # and the install checks the hash of every package.
+      - name: Install the test clients from tests/uv.lock
+        run: |
+          pip install uv
+          cd tests && uv sync --locked
+
   unit-tests:
     name: Unit Tests
     runs-on: ubuntu-latest
