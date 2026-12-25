@@ -87,7 +87,7 @@ pg_stat_database_numbackends
 
 **Configuration:**
 
-- Image: `grafana/grafana:13.3.2`
+- Image: `grafana/grafana:13.4.1`
 - Port: 3001
 - Default credentials: `admin/admin` (change after first login!)
 - Auto-provisioned datasources:

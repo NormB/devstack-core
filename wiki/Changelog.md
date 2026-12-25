@@ -73,7 +73,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Grafana 12.4.16 → 13.3.2**
+- **Grafana 12.4.16 → 13.4.1**
   - On its first start Grafana 13 moves folders and dashboards to a new storage format in `grafana_data`; to return to version 12, restore a copy of that volume made before the upgrade
   - The provisioned datasources and dashboards need no change
 

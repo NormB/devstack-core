@@ -37,7 +37,7 @@ Detailed documentation for all DevStack Core services including infrastructure, 
 | Service | Version | Port(s) | Purpose | Health Check |
 |---------|---------|---------|---------|--------------|
 | **Prometheus** | 3.14.0 | 9090 | Metrics collection & time-series DB | wget /metrics |
-| **Grafana** | 13.3.2 | 3001 | Visualization & dashboards | curl /-/health |
+| **Grafana** | 13.4.1 | 3001 | Visualization & dashboards | curl /-/health |
 | **Loki** | 3.7.7 | 3100 | Log aggregation system | none (distroless image); GET /ready from the host |
 
 ### Reference Applications
