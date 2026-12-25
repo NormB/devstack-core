@@ -238,7 +238,7 @@ services:
 
   grafana:
     profiles: ["full"]
-    image: grafana/grafana:12.4.16
+    image: grafana/grafana:13.3.2
 
   loki:
     profiles: ["full"]

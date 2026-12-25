@@ -27,9 +27,9 @@ Detailed documentation for all DevStack Core services including infrastructure, 
 | **PgBouncer** | latest | 6432 | Connection pooling | psql test |
 | **MySQL** | 8.0.46 | 3306 | Legacy database support | mysqladmin ping |
 | **Redis Cluster** | 7.4-alpine | 6379 (non-TLS), 6390 (TLS), 16379 (cluster bus) | Distributed cache (3 nodes) | redis-cli ping |
-| **RabbitMQ** | 4.3-management-alpine | 5672, 15672 | Message queue + UI | rabbitmq-diagnostics |
+| **RabbitMQ** | 4.4-management-alpine | 5672, 15672 | Message queue + UI | rabbitmq-diagnostics |
 | **MongoDB** | 8.0 | 27017 | NoSQL database | mongosh ping |
-| **Forgejo** | 17.0.2 | 3000, 2222 | Self-hosted Git server | curl /api/healthz |
+| **Forgejo** | 17.0.3 | 3000, 2222 | Self-hosted Git server | curl /api/healthz |
 | **Vault** | 2.2 | 8200 | Secrets management | wget /sys/health |
 
 ### Observability Stack
@@ -37,7 +37,7 @@ Detailed documentation for all DevStack Core services including infrastructure, 
 | Service | Version | Port(s) | Purpose | Health Check |
 |---------|---------|---------|---------|--------------|
 | **Prometheus** | 3.14.0 | 9090 | Metrics collection & time-series DB | wget /metrics |
-| **Grafana** | 12.4.16 | 3001 | Visualization & dashboards | curl /-/health |
+| **Grafana** | 13.3.2 | 3001 | Visualization & dashboards | curl /-/health |
 | **Loki** | 3.7.7 | 3100 | Log aggregation system | none (distroless image); GET /ready from the host |
 
 ### Reference Applications
@@ -691,7 +691,7 @@ curl http://localhost:8000/redis/nodes/redis-1/info
 
 **Configuration:**
 
-- Image: `rabbitmq:4.3-management-alpine`
+- Image: `rabbitmq:4.4-management-alpine`
 - **Credentials:** Auto-fetched from Vault at startup via `configs/rabbitmq/scripts/init.sh`
   - Stored in Vault at `secret/rabbitmq`
   - Fields: `user`, `password`, `vhost`
@@ -765,7 +765,7 @@ mongodb://dev_admin:password@localhost:27017/dev_database?authSource=admin
 
 **Configuration:**
 
-- Image: `codeberg.org/forgejo/forgejo:17.0.2` (base of `configs/forgejo/Dockerfile`)
+- Image: `codeberg.org/forgejo/forgejo:17.0.3` (base of `configs/forgejo/Dockerfile`)
 - Uses PostgreSQL for metadata storage
 - Git data stored in Docker volume (`forgejo_data`)
 - SSH port mapped to 2222 (to avoid conflict with Mac's SSH on 22)
