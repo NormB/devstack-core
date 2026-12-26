@@ -180,6 +180,11 @@ jobs:
             echo "ℹ No YAML files to validate"
           fi
 
+      # Starts the pinned Vector image with configs/vector next to a Vault, a
+      # PostgreSQL and a MongoDB, and checks that it can log in to both.
+      - name: Test the Vector configuration
+        run: bash tests/test-vector-config.sh
+
   test-documentation:
     name: Test Documentation
     runs-on: ubuntu-latest
