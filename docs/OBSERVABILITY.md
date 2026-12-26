@@ -493,6 +493,11 @@ The observability stack uses **Vector** as a unified metrics collection pipeline
    - Most service metrics have `job="vector"` label
    - Only direct scrapes (prometheus, reference-api, vault) have their own job labels
 
+4. **Database Credentials:**
+   - `configs/vector/init.sh` reads the PostgreSQL and MongoDB credentials from Vault and writes them to `/run/vector-secrets`, a tmpfs inside the container
+   - `configs/vector/vector.yaml` refers to them as `SECRET[credentials.<name>]` ([Vector secrets backend](https://vector.dev/docs/reference/configuration/secrets/)); Vector 0.57 and later does not replace `${VAR}` by default
+   - After changing a password in Vault, recreate the container: `docker compose up -d --force-recreate vector`
+
 **Dashboard Query Patterns:**
 
 Each dashboard has been updated to use the correct metrics based on Vector's collection method:
@@ -525,6 +530,8 @@ sum(rate(postgresql_pg_stat_database_tup_deleted_total[5m]))
 - Removed panels: `pg_stat_statements`, `pg_stat_activity_count` (not available from Vector)
 
 #### MongoDB Dashboard
+
+> **No data with MongoDB 8:** Vector's `mongodb_metrics` source cannot read the server status of MongoDB 8.0 and later ([vectordotdev/vector#24261](https://github.com/vectordotdev/vector/issues/24261), open as of Vector 0.64). `mongodb_up` is 0, Vector logs ``missing field `transaction checkpoints` ``, and this dashboard stays empty until a Vector release supports it.
 
 ```promql
 # Status (no up{job="mongodb"} available)
@@ -642,6 +649,22 @@ curl -s http://localhost:9090/api/v1/label/__name__/values | jq '.data[]' | grep
 # Test a specific query
 curl -s -G http://localhost:9090/api/v1/query \
   --data-urlencode 'query=mongodb_instance_uptime_seconds_total > 0' | jq '.data.result'
+```
+
+**PostgreSQL or MongoDB metrics missing:**
+
+`postgresql_up` and `mongodb_up` are 1 when Vector could log in and read every metric, and 0 when not. The reason is in Vector's log; for ``missing field `transaction checkpoints` `` see [MongoDB Dashboard](#mongodb-dashboard).
+
+```bash
+docker exec dev-vector curl -s http://127.0.0.1:9598/metrics | grep -E '^(postgresql|mongodb)_up'
+docker logs dev-vector 2>&1 | grep -E 'postgresql_metrics|mongodb_metrics' | tail
+```
+
+If the log names the column `checkpoints_timed`, the PostgreSQL volume is older than the compatibility view. Create the view once:
+
+```bash
+docker exec dev-postgres psql -U dev_admin -d dev_database \
+  -f /docker-entrypoint-initdb.d/01-pg18-compatibility.sql
 ```
 
 **Common Pitfalls:**
