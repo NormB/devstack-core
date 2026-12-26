@@ -333,8 +333,8 @@ its tag so it cannot fall behind those pins.
 - **Init Script:** `configs/vector/init.sh`
 - **Health Check:** `curl http://localhost:8686/health`
 - **Dependencies:** Vault, all data services (for log collection)
-- **Config:** `configs/vector/vector.toml`
-- **Credentials:** Fetches from Vault at `secret/postgres`, `secret/mongodb`, `secret/redis-*`
+- **Config:** `configs/vector/vector.yaml`
+- **Credentials:** Fetches from Vault at `secret/postgres` and `secret/mongodb` into `/run/vector-secrets` (tmpfs), which Vector's secrets backend reads
 
 ### 20. cAdvisor
 

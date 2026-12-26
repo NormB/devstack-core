@@ -11,6 +11,20 @@
 #   - Scraped metrics (MySQL, Redis, cAdvisor) → Prometheus
 
 # =============================================================================
+# SECRETS - Database Credentials
+# =============================================================================
+
+# init.sh writes the credentials it reads from Vault to one file each in this
+# directory, and Vector puts them in place of SECRET[credentials.<file>].
+# Do not use ${VAR} instead: Vector 0.57 and later leaves it unreplaced unless
+# VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=true is set, and with it the
+# passwords would be readable in the environment of the Vector process.
+secret:
+  credentials:
+    type: directory
+    path: /run/vector-secrets
+
+# =============================================================================
 # SOURCES - Data Collection
 # =============================================================================
 
@@ -27,13 +41,17 @@ sources:
 
   # ---------------------------------------------------------------------------
   # PostgreSQL Metrics (Native - Replaces postgres-exporter)
-  # Note: Uses compatibility schema (compat.pg_stat_bgwriter) for PostgreSQL 18+
-  # See: configs/postgres/01-pg18-compatibility.sql
+  # The credentials become part of a URL as they are, so they must not contain
+  # characters with a meaning there; vault-bootstrap.sh generates letters and
+  # digits only.
+  # The search_path makes Vector read compat.pg_stat_bgwriter, because
+  # PostgreSQL 17 removed columns it needs from pg_stat_bgwriter; without the
+  # view it collects nothing. See: configs/postgres/01-pg18-compatibility.sql
   # ---------------------------------------------------------------------------
   postgresql_metrics:
     type: postgresql_metrics
     endpoints:
-      - "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}"
+      - "postgresql://SECRET[credentials.postgres_user]:SECRET[credentials.postgres_password]@postgres:5432/SECRET[credentials.postgres_db]?options=-csearch_path%3Dcompat%2Cpg_catalog"
     scrape_interval_secs: 15
     namespace: postgresql
 
@@ -43,7 +61,7 @@ sources:
   mongodb_metrics:
     type: mongodb_metrics
     endpoints:
-      - "mongodb://${MONGO_USER}:${MONGO_PASSWORD}@mongodb:27017/"
+      - "mongodb://SECRET[credentials.mongodb_user]:SECRET[credentials.mongodb_password]@mongodb:27017/"
     scrape_interval_secs: 15
     namespace: mongodb
 

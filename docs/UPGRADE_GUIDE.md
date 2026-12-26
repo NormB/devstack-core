@@ -428,9 +428,14 @@ docker compose restart postgres mysql mongodb
    ./devstack restore 20250118_143022
    ```
 
-7. **Verify Compatibility View**
+7. **Create and Verify the Compatibility View**
+
+   A new volume gets the view on its first start; the first command creates it in a volume that was kept.
 
    ```bash
+   docker exec dev-postgres psql -U dev_admin -d dev_database \
+     -f /docker-entrypoint-initdb.d/01-pg18-compatibility.sql
+
    docker exec dev-postgres psql -U dev_admin -d dev_database \
      -c "SELECT * FROM compat.pg_stat_bgwriter LIMIT 1;"
    ```

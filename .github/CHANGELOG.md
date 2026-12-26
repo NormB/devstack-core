@@ -102,6 +102,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **PostgreSQL metrics from Vector, and its MongoDB login**
+  - Since the update from Vector 0.50 to 0.58, Vector sent `${POSTGRES_USER}`, `${MONGO_USER}` and the other variables in `configs/vector/vector.yaml` to the databases as they are, and both rejected the login. The credentials now go from Vault to Vector's secrets backend as files in a tmpfs
+  - `configs/postgres/01-pg18-compatibility.sql` was described here for PostgreSQL 18 but never committed; without it Vector reads no PostgreSQL metrics. New database volumes get it on their first start. For an existing volume, run once: `docker exec dev-postgres psql -U dev_admin -d dev_database -f /docker-entrypoint-initdb.d/01-pg18-compatibility.sql`
+  - MongoDB metrics are still missing: Vector logs in again, but no Vector release can read the server status of MongoDB 8.0 and later ([vectordotdev/vector#24261](https://github.com/vectordotdev/vector/issues/24261))
+
 - **Forgejo's automated installation**
   - The `forgejo` database is now created on the first start of the database (`configs/postgres/01-create-forgejo-db.sql`); nothing created it before, so the installer failed with `database "forgejo" does not exist`
   - `forgejo-bootstrap.sh` no longer sends a trailing newline after `admin_email`, which the installer rejected (`e-mail invalid`), leaving Forgejo without an admin account
@@ -128,6 +133,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Only `README.md` and `CLAUDE.md` remain in project root (per project standards)
 
 ### Security
+
+- **Database passwords are no longer in the environment of the Vector process**
+  - The passwords of the three Redis nodes, which Vector does not use, are no longer fetched
+  - `configs/vector/init.sh` and `configs/vector/redis-metrics.sh` no longer pass the Vault token, the AppRole secret-id or the Redis password as command-line arguments
 
 - **Fixed versions of the dependencies with open advisories**
   - axios 1.23.0, klauspost/compress 1.20.2 and dnspython 2.9.2

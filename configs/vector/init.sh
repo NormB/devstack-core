@@ -2,35 +2,30 @@
 ################################################################################
 # Vector Initialization Script with Vault Integration
 ################################################################################
-# This script initializes the Vector logging agent by fetching database
-# credentials from HashiCorp Vault for PostgreSQL, MongoDB, and Redis services.
-# The credentials are exported as environment variables for Vector to use in
-# its configuration file.
+# This script initializes the Vector logging agent by fetching the PostgreSQL
+# and MongoDB credentials from HashiCorp Vault. It writes each value to a file
+# in /run/vector-secrets, a tmpfs that docker-compose.yml mounts, where the
+# "credentials" secrets backend in vector.yaml reads it. Nothing is exported:
+# Vector does not replace ${VAR} in its configuration since 0.57, and a
+# password in the environment is readable in /proc/<pid>/environ.
 #
 # Vector is a high-performance observability data pipeline that collects,
 # transforms, and routes logs and metrics. This script ensures it has the
 # necessary credentials to connect to and monitor database services.
 #
 # The script performs the following operations:
-# 1. Installs required packages (curl, redis-tools) if not present
-# 2. Determines Vault token from environment or file
-# 3. Fetches PostgreSQL credentials (user, password, database)
-# 4. Fetches MongoDB credentials (user, password)
-# 5. Fetches Redis credentials for all 3 Redis instances
-# 6. Validates all credentials were successfully retrieved
-# 7. Starts Vector with exported credentials
+# 1. Determines the Vault token from AppRole, environment, or file
+# 2. Fetches PostgreSQL credentials (user, password, database)
+# 3. Fetches MongoDB credentials (user, password)
+# 4. Validates all credentials were successfully retrieved
+# 5. Writes them to SECRETS_DIR
+# 6. Starts Vector
 #
 # GLOBALS:
 #   VAULT_ADDR - Vault server address (default: http://vault:8200)
 #   VAULT_TOKEN - Vault authentication token (from env or file)
-#   POSTGRES_USER - PostgreSQL username (exported)
-#   POSTGRES_PASSWORD - PostgreSQL password (exported)
-#   POSTGRES_DB - PostgreSQL database name (exported)
-#   MONGO_USER - MongoDB username (exported)
-#   MONGO_PASSWORD - MongoDB password (exported)
-#   REDIS_1_PASSWORD - Redis node 1 password (exported)
-#   REDIS_2_PASSWORD - Redis node 2 password (exported)
-#   REDIS_3_PASSWORD - Redis node 3 password (exported)
+#   VAULT_APPROLE_DIR - Directory with the AppRole role-id and secret-id
+#   SECRETS_DIR - Directory of the "credentials" backend in vector.yaml
 #   RED, GREEN, BLUE, NC - ANSI color codes for terminal output
 #   HOME - User home directory for token file path
 #
@@ -42,14 +37,13 @@
 #     VAULT_TOKEN - Vault authentication token
 #
 #   Token resolution order:
-#     1. VAULT_TOKEN environment variable
-#     2. ${HOME}/.config/vault/root-token file
+#     1. AppRole credentials in VAULT_APPROLE_DIR
+#     2. VAULT_TOKEN environment variable
+#     3. ${HOME}/.config/vault/root-token file
 #
 # DEPENDENCIES:
 #   - curl         - For HTTP requests to Vault API
-#   - redis-tools  - Redis command-line tools (auto-installed if missing)
 #   - grep, cut    - For JSON parsing without jq
-#   - apt-get      - Debian package manager (for installing dependencies)
 #   - vector       - Vector binary (in system PATH or /usr/bin/vector)
 #
 # EXIT CODES:
@@ -60,11 +54,11 @@
 # NOTES:
 #   - Uses curl for Vault API requests (unlike Redis scripts that use wget)
 #   - Parses JSON using grep/cut to avoid jq dependency
-#   - Automatically installs curl and redis-tools if not present
+#   - Passes the Vault token and secret-id to curl on standard input, because
+#     command-line arguments are visible in the process list
 #   - Fetches credentials from these Vault paths:
 #     * secret/data/postgres
 #     * secret/data/mongodb
-#     * secret/data/redis-1, secret/data/redis-2, secret/data/redis-3
 #   - All credentials are validated before starting Vector
 #   - Vector binary location auto-detected via 'which' or defaults to /usr/bin/vector
 #
@@ -103,6 +97,9 @@ VAULT_ADDR="${VAULT_ADDR:-http://vault:8200}"
 VAULT_TOKEN="${VAULT_TOKEN:-}"
 VAULT_APPROLE_DIR="${VAULT_APPROLE_DIR:-}"
 
+# The path of the "credentials" secrets backend in vector.yaml
+SECRETS_DIR="/run/vector-secrets"
+
 ################################################################################
 # Login to Vault with AppRole credentials
 # Reads role-id and secret-id from VAULT_APPROLE_DIR and authenticates with Vault
@@ -135,10 +132,11 @@ login_with_approle() {
 
   # Login with AppRole
   local response
-  response=$(curl -sf -X POST \
-    -H "Content-Type: application/json" \
-    -d "{\"role_id\":\"$role_id\",\"secret_id\":\"$secret_id\"}" \
-    "$VAULT_ADDR/v1/auth/approle/login" 2> /dev/null)
+  response=$(printf '{"role_id":"%s","secret_id":"%s"}' "$role_id" "$secret_id" |
+    curl -sf -X POST \
+      -H "Content-Type: application/json" \
+      -d @- \
+      "$VAULT_ADDR/v1/auth/approle/login" 2> /dev/null)
 
   if [ $? -ne 0 ] || [ -z "$response" ]; then
     echo -e "${RED}[Vector Init]${NC} AppRole login failed"
@@ -194,7 +192,7 @@ fi
 #   VAULT_TOKEN - Vault authentication token
 #   RED, BLUE, NC - ANSI color codes for output
 # Arguments:
-#   $1 - Service name (e.g., "postgres", "mongodb", "redis-1")
+#   $1 - Service name (e.g., "postgres", "mongodb")
 # Returns:
 #   0 - Successfully fetched credentials
 #   1 - Failed to fetch credentials from Vault
@@ -215,8 +213,8 @@ fetch_credentials() {
 
   echo -e "${BLUE}[Vector Init]${NC} Attempting to fetch $service credentials from $VAULT_ADDR..."
 
-  response=$(curl -sf -H "X-Vault-Token: $VAULT_TOKEN" \
-    "$VAULT_ADDR/v1/secret/data/$service" 2>&1)
+  response=$(printf 'X-Vault-Token: %s\n' "$VAULT_TOKEN" |
+    curl -sf -H @- "$VAULT_ADDR/v1/secret/data/$service" 2>&1)
   curl_exit=$?
 
   if [ $curl_exit -ne 0 ]; then
@@ -228,75 +226,64 @@ fetch_credentials() {
   echo "$response"
 }
 
+#######################################
+# Write one credential to the directory of the "credentials" secrets backend
+# Globals:
+#   SECRETS_DIR - Directory the backend reads
+# Arguments:
+#   $1 - Secret name, as in SECRET[credentials.<name>] in vector.yaml
+#   $2 - Value
+#######################################
+write_secret() {
+  (umask 077 && printf '%s' "$2" > "$SECRETS_DIR/$1")
+}
+
 ################################################################################
 # Fetch PostgreSQL credentials from Vault
-# Retrieves user, password, and database name for PostgreSQL and exports them
-# as environment variables for Vector configuration.
 ################################################################################
 echo -e "${BLUE}[Vector Init]${NC} Fetching PostgreSQL credentials..."
-POSTGRES_CREDS=$(fetch_credentials "postgres")
-POSTGRES_USER=$(echo "$POSTGRES_CREDS" | grep -o '"user":"[^"]*"' | cut -d'"' -f4) || true
-export POSTGRES_USER
-POSTGRES_PASSWORD=$(echo "$POSTGRES_CREDS" | grep -o '"password":"[^"]*"' | cut -d'"' -f4) || true
-export POSTGRES_PASSWORD
-POSTGRES_DB=$(echo "$POSTGRES_CREDS" | grep -o '"database":"[^"]*"' | cut -d'"' -f4) || true
-export POSTGRES_DB
+postgres_creds=$(fetch_credentials "postgres")
+postgres_user=$(echo "$postgres_creds" | grep -o '"user":"[^"]*"' | cut -d'"' -f4) || true
+postgres_password=$(echo "$postgres_creds" | grep -o '"password":"[^"]*"' | cut -d'"' -f4) || true
+postgres_db=$(echo "$postgres_creds" | grep -o '"database":"[^"]*"' | cut -d'"' -f4) || true
 
 ################################################################################
 # Fetch MongoDB credentials from Vault
-# Retrieves user and password for MongoDB and exports them as environment
-# variables for Vector configuration.
 ################################################################################
 echo -e "${BLUE}[Vector Init]${NC} Fetching MongoDB credentials..."
-MONGO_CREDS=$(fetch_credentials "mongodb")
-MONGO_USER=$(echo "$MONGO_CREDS" | grep -o '"user":"[^"]*"' | cut -d'"' -f4) || true
-export MONGO_USER
-MONGO_PASSWORD=$(echo "$MONGO_CREDS" | grep -o '"password":"[^"]*"' | cut -d'"' -f4) || true
-export MONGO_PASSWORD
-
-################################################################################
-# Fetch Redis credentials for all 3 Redis instances
-# Retrieves passwords for redis-1, redis-2, and redis-3 from Vault and exports
-# them as separate environment variables for Vector configuration.
-################################################################################
-echo -e "${BLUE}[Vector Init]${NC} Fetching Redis credentials..."
-REDIS_1_CREDS=$(fetch_credentials "redis-1")
-REDIS_1_PASSWORD=$(echo "$REDIS_1_CREDS" | grep -o '"password":"[^"]*"' | cut -d'"' -f4) || true
-export REDIS_1_PASSWORD
-
-REDIS_2_CREDS=$(fetch_credentials "redis-2")
-REDIS_2_PASSWORD=$(echo "$REDIS_2_CREDS" | grep -o '"password":"[^"]*"' | cut -d'"' -f4) || true
-export REDIS_2_PASSWORD
-
-REDIS_3_CREDS=$(fetch_credentials "redis-3")
-REDIS_3_PASSWORD=$(echo "$REDIS_3_CREDS" | grep -o '"password":"[^"]*"' | cut -d'"' -f4) || true
-export REDIS_3_PASSWORD
+mongodb_creds=$(fetch_credentials "mongodb")
+mongodb_user=$(echo "$mongodb_creds" | grep -o '"user":"[^"]*"' | cut -d'"' -f4) || true
+mongodb_password=$(echo "$mongodb_creds" | grep -o '"password":"[^"]*"' | cut -d'"' -f4) || true
 
 ################################################################################
 # Validate all credentials were successfully fetched and parsed
-# Checks that all required environment variables are non-empty. Exits with
-# error if any credential is missing or empty.
 ################################################################################
-if [ -z "$POSTGRES_USER" ] || [ -z "$POSTGRES_PASSWORD" ] || [ -z "$POSTGRES_DB" ]; then
+if [ -z "$postgres_user" ] || [ -z "$postgres_password" ] || [ -z "$postgres_db" ]; then
   echo -e "${RED}[Vector Init]${NC} Failed to parse PostgreSQL credentials"
   exit 1
 fi
 
-if [ -z "$MONGO_USER" ] || [ -z "$MONGO_PASSWORD" ]; then
+if [ -z "$mongodb_user" ] || [ -z "$mongodb_password" ]; then
   echo -e "${RED}[Vector Init]${NC} Failed to parse MongoDB credentials"
   exit 1
 fi
 
-if [ -z "$REDIS_1_PASSWORD" ] || [ -z "$REDIS_2_PASSWORD" ] || [ -z "$REDIS_3_PASSWORD" ]; then
-  echo -e "${RED}[Vector Init]${NC} Failed to parse Redis credentials"
-  exit 1
-fi
+################################################################################
+# Hand the credentials to Vector
+# SECRETS_DIR is not created here: without the tmpfs mount the passwords would
+# end up in the container's writable layer on disk.
+################################################################################
+write_secret postgres_user "$postgres_user"
+write_secret postgres_password "$postgres_password"
+write_secret postgres_db "$postgres_db"
+write_secret mongodb_user "$mongodb_user"
+write_secret mongodb_password "$mongodb_password"
 
 echo -e "${GREEN}[Vector Init]${NC} Credentials loaded successfully"
 echo -e "${BLUE}[Vector Init]${NC} Starting Vector..."
 
 ################################################################################
-# Start Vector with exported credentials
+# Start Vector
 # Locates Vector binary using 'which' command or defaults to /usr/bin/vector,
 # then replaces the current process with Vector using exec.
 ################################################################################
