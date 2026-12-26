@@ -30,7 +30,7 @@
 #
 # Notes:
 #   - Outputs to stdout in JSON format with ISO 8601 timestamp
-#   - Uses --no-auth-warning flag to suppress password warnings
+#   - Passes the password to redis-cli in REDISCLI_AUTH, not as an argument
 #   - Collects 20+ key metrics across server, memory, stats, and replication
 #   - Safe for use in monitoring pipelines with frequent execution
 #   - All memory metrics are reported in bytes
@@ -58,7 +58,8 @@ REDIS_PASSWORD="${REDIS_PASSWORD}"
 # Build redis-cli command
 REDIS_CLI="redis-cli -h $REDIS_HOST -p $REDIS_PORT"
 if [ -n "$REDIS_PASSWORD" ]; then
-  REDIS_CLI="$REDIS_CLI -a $REDIS_PASSWORD --no-auth-warning"
+  # Not -a: command-line arguments are visible in the process list
+  export REDISCLI_AUTH="$REDIS_PASSWORD"
 fi
 
 # Collect INFO stats
