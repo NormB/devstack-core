@@ -6,11 +6,15 @@
 # and a Vault in development mode, and checks that
 #
 #   1. 8.4 refuses to start on the data of 8.0, and leaves it as it is
-#   2. the script refuses to upgrade when accounts could not log in to 8.4, or
-#      when MySQL is not in the backup
-#   3. the upgrade keeps all data, and 8.4 starts again afterwards
-#   4. rollback brings back 8.0 with the data from before the upgrade
-#   5. a backup made with 8.0 can be restored into a new, empty 8.4
+#   2. the script refuses to work on the MySQL of another checkout, to upgrade
+#      when accounts could not log in to 8.4 or MySQL is not in the backup, and
+#      to go back to an interrupted copy
+#   3. after an upgrade that died half way, rollback brings back 8.0 and its
+#      data, and a failing Docker does not make the script give bad advice
+#   4. a second rollback is refused, and deletes nothing
+#   5. the upgrade keeps all data, and 8.4 starts again afterwards
+#   6. rollback works even when the volume of MySQL is gone
+#   7. a backup made with 8.0 can be restored into a new, empty 8.4
 #
 # Uses the names of the DevStack, because docker-compose.yml does, and stops if
 # one of its containers or its MySQL volume exists.
@@ -59,9 +63,9 @@ pass() { echo "PASS: $1"; }
 
 failed() {
   echo "FAIL: $1"
-  docker logs --tail 30 dev-mysql 2>&1 || true
-  exit 1
+  reds=$((reds + 1))
 }
+reds=0
 
 vault() {
   docker exec -i -e VAULT_ADDR=http://127.0.0.1:8200 -e VAULT_TOKEN="$vault_token" dev-vault vault "$@"
@@ -101,6 +105,21 @@ upgrade() {
     backup_ids+=("$backup_id")
   fi
   return "$status"
+}
+
+# refused <text>: the last upgrade-mysql.sh has said this, and no command that
+# deletes a volume
+refused() { grep -qF "$1" "$WORK/out" && ! grep -q "volume rm" "$WORK/out"; }
+
+# Waits until the log of dev-mysql has a text
+wait_for_log() {
+  for _ in $(seq 600); do
+    if grep -q "$1" <<< "$(docker logs dev-mysql 2>&1)"; then
+      return 0
+    fi
+    sleep 0.1
+  done
+  return 1
 }
 
 # Prints everything that an upgrade has to keep
@@ -201,35 +220,99 @@ cat "$WORK/before"
 
 # 1.
 start_new
-refused=false
-for _ in $(seq 30); do
-  if grep -q "upgrade-mysql.sh" <<< "$(docker logs dev-mysql 2>&1)"; then
-    refused=true
-    break
-  fi
-  sleep 2
-done
-[ "$refused" = true ] || failed "8.4 refuses the data of 8.0"
+wait_for_log "upgrade-mysql.sh upgrade" || failed "8.4 refuses the data of 8.0"
 start_old
 expect_state "8.4 refuses the data of 8.0 and leaves it as it is"
 
 # 2.
+if COMPOSE_PROJECT_NAME=other upgrade upgrade --yes || ! refused "but this directory uses"; then
+  failed "the script refuses the MySQL of another checkout"
+fi
+pass "the script refuses the MySQL of another checkout"
+
 mysql root "$root_password" -e "CREATE USER 'old'@'%' IDENTIFIED WITH mysql_native_password BY 'old-password'"
-if upgrade upgrade --yes || ! grep -q "'old'@'%'" "$WORK/out"; then
+if upgrade upgrade --yes || ! refused "'old'@'%'"; then
   failed "the upgrade stops for an account with mysql_native_password"
 fi
 mysql root "$root_password" -e "DROP USER 'old'@'%'"
 wait_for_version 8.0
 expect_state "the upgrade stops for an account with mysql_native_password"
 
-if upgrade upgrade --yes --skip mysql || ! grep -q "MySQL is not in the backup" "$WORK/out"; then
+if upgrade upgrade --yes --skip mysql || ! refused "MySQL is not in the backup"; then
   failed "the upgrade stops when MySQL is not in the backup"
 fi
 wait_for_version 8.0
 expect_state "the upgrade stops when MySQL is not in the backup"
 sleep 1 # the name of a backup is the second it started in
 
+# What a script leaves that was killed while it copied. The next upgrade has to
+# clear it away.
+docker volume create "${VOLUME}_8_0" > /dev/null
+docker run --rm --entrypoint touch -v "${VOLUME}_8_0:/data" \
+  "$(docker inspect -f '{{.Config.Image}}' dev-mysql)" /data/ibdata1
+if upgrade rollback --yes || ! refused "was interrupted"; then
+  failed "the rollback refuses an interrupted copy"
+fi
+wait_for_version 8.0
+expect_state "the rollback refuses an interrupted copy"
+docker volume rm "${VOLUME}_8_0" > /dev/null || true
+
 # 3.
+bash scripts/upgrade-mysql.sh upgrade --yes > "$WORK/killed" 2>&1 &
+upgrading=$!
+wait_for_log "Server upgrade from '80046' to .* started" || failed "8.4 starts to upgrade the data"
+docker kill dev-mysql > /dev/null
+status=0
+wait "$upgrading" || status=$?
+cat "$WORK/killed"
+backup_ids+=("$(grep -o 'backups/[0-9]\{8\}_[0-9]\{6\}' "$WORK/killed" | head -n 1 | cut -d/ -f2)")
+if [ "$status" -eq 0 ] || ! grep -q "Go back with: bash scripts/upgrade-mysql.sh rollback" "$WORK/killed"; then
+  failed "an upgrade that died names the way back"
+fi
+pass "an upgrade that died names the way back"
+
+start_new
+wait_for_log "did not finish. Go back with" || failed "8.4 does not start on half upgraded data"
+pass "8.4 does not start on half upgraded data"
+
+if upgrade upgrade --yes || ! refused "Go back with"; then
+  failed "no new upgrade on half upgraded data"
+fi
+pass "no new upgrade on half upgraded data"
+
+mkdir "$WORK/bin"
+cat > "$WORK/bin/docker" << EOF
+#!/bin/bash
+if [ "\$1" = run ]; then
+  echo "docker: Error response from daemon: no space left on device" >&2
+  exit 125
+fi
+exec "$(command -v docker)" "\$@"
+EOF
+chmod +x "$WORK/bin/docker"
+if PATH="$WORK/bin:$PATH" upgrade rollback --yes || ! refused "Docker could not look into"; then
+  failed "a rollback with a failing docker run gives no command to delete the copy"
+fi
+pass "a rollback with a failing docker run gives no command to delete the copy"
+
+upgrade rollback --yes || failed "the rollback after an upgrade that died"
+wait_for_version 8.0
+expect_state "the rollback after an upgrade that died brings back 8.0 and its data"
+
+# 4.
+mysql root "$root_password" -e "INSERT INTO dev_database.own VALUES (4)"
+if upgrade rollback --yes || ! refused "was put back already"; then
+  failed "a second rollback is refused"
+fi
+wait_for_version 8.0
+if [ "$(mysql root "$root_password" -e "SELECT COUNT(*) FROM dev_database.own WHERE n = 4")" != 1 ]; then
+  failed "a second rollback leaves the rows written since the first"
+fi
+mysql root "$root_password" -e "DELETE FROM dev_database.own WHERE n = 4"
+expect_state "a second rollback is refused and deletes nothing"
+
+docker volume rm "${VOLUME}_8_0" > /dev/null || true
+# 5.
 upgrade upgrade --yes || failed "the upgrade succeeds"
 backup_of_old=$backup_id
 wait_for_version 8.4
@@ -238,13 +321,14 @@ docker compose restart mysql
 wait_for_version 8.4
 expect_state "8.4 starts again on the upgraded data"
 
-# 4.
-mysql root "$root_password" -e "DROP DATABASE shop; INSERT INTO dev_database.own VALUES (4)"
-upgrade rollback --yes || failed "the rollback succeeds"
+# 6.
+docker rm -f dev-mysql > /dev/null
+docker volume rm "$VOLUME" > /dev/null
+upgrade rollback --yes || failed "the rollback without the volume of MySQL"
 wait_for_version 8.0
-expect_state "the rollback brings back 8.0 and its data"
+expect_state "the rollback without the volume of MySQL brings back 8.0 and its data"
 
-# 5.
+# 7.
 docker rm -f dev-mysql > /dev/null
 docker volume rm "$VOLUME" > /dev/null
 start_new
@@ -258,3 +342,5 @@ if ! mysql root "$root_password" -e "SHOW GRANTS" | grep -q SET_ANY_DEFINER; the
   failed "root has the privileges of 8.4 after the restore"
 fi
 pass "root has the privileges of 8.4 after the restore"
+echo "REDS: $reds"
+[ "$reds" -eq 0 ]
