@@ -119,9 +119,13 @@ check() {
   fi
 
   info "Running MySQL's own upgrade check..."
-  report=$(docker run --rm -i --network container:dev-mysql --entrypoint mysqlsh "$new_image" \
-    --no-wizard --passwords-from-stdin --password --host=127.0.0.1 --user=root \
-    -- util check-for-server-upgrade --output-format=JSON <<< "$root_password") || true
+  # --no-wizard ignores a password from stdin, so it goes into an option file
+  report=$(docker run --rm -i --network container:dev-mysql --entrypoint sh "$new_image" -c '
+    umask 077
+    cat > /tmp/login.cnf
+    exec mysqlsh --defaults-file=/tmp/login.cnf --no-wizard --host=127.0.0.1 --user=root \
+      -- util check-for-server-upgrade --output-format=JSON' <<< "[client]
+password=$root_password") || true
   if ! jq -e 'has("errorCount")' <<< "$report" > /dev/null 2>&1; then
     echo "$report" >&2
     die "The upgrade check did not run."
