@@ -35,15 +35,21 @@ import sys
 import subprocess
 import json
 import hashlib
+import re
+import secrets
+import shutil
+import tempfile
 import time
+from functools import partial
 from pathlib import Path
-from typing import List, Dict, Optional, Tuple
+from typing import BinaryIO, Callable, Dict, Iterable, List, Optional, Tuple
 from datetime import datetime
 
 try:
     import click
     import yaml
     from rich.console import Console
+    from rich.markup import escape
     from rich.table import Table
     from rich.progress import Progress, SpinnerColumn, TextColumn
     from rich import box
@@ -352,6 +358,405 @@ def calculate_file_checksum(file_path: Path) -> str:
     return sha256_hash.hexdigest()
 
 
+# ==============================================================================
+# Backup and Restore of the Services
+# ==============================================================================
+
+# Service: (name to show, file in the backup directory, data volume)
+BACKUP_PARTS = {
+    "postgres": ("PostgreSQL", "postgres_all.sql", "postgres_data"),
+    "mysql": ("MySQL", "mysql_all.sql", "mysql_data"),
+    "mongodb": ("MongoDB", "mongodb_dump.archive", "mongodb_data"),
+    "forgejo": ("Forgejo", "forgejo_data.tar.gz", "forgejo_data"),
+}
+
+
+class PartError(Exception):
+    """A service could not be backed up or restored; the message says why."""
+
+
+def docker_output(*args: str) -> Optional[str]:
+    """Return what a docker command prints, or None if it fails."""
+    returncode, stdout, _ = run_command(["docker", *args], check=False, capture=True)
+    return stdout.strip() if returncode == 0 else None
+
+
+def is_running(service: str) -> bool:
+    """Check if the container of a service is running."""
+    return (
+        docker_output("inspect", "-f", "{{.State.Running}}", f"dev-{service}") == "true"
+    )
+
+
+def has_data(service: str) -> bool:
+    """Check if a service has a container or, after 'devstack stop', a volume."""
+    if docker_output("inspect", "-f", "{{.Id}}", f"dev-{service}"):
+        return True
+    project = docker_output(
+        "inspect",
+        "-f",
+        '{{index .Config.Labels "com.docker.compose.project"}}',
+        "dev-vault",
+    )
+    return bool(project) and bool(
+        docker_output(
+            "volume",
+            "ls",
+            "-q",
+            "--filter",
+            f"label=com.docker.compose.project={project}",
+            "--filter",
+            f"label=com.docker.compose.volume={BACKUP_PARTS[service][2]}",
+        )
+    )
+
+
+def credential(service: str, field: str) -> str:
+    """Read a credential that vault-bootstrap.sh stored for a service."""
+    value = get_vault_secret(f"secret/{service}", field)
+    if not value:
+        raise PartError(f"cannot read {field} of secret/{service} from Vault")
+    return value
+
+
+def pipe(
+    cmd: List[str],
+    env: Optional[Dict[str, str]] = None,
+    source: Optional[BinaryIO] = None,
+    target: Optional[BinaryIO] = None,
+    before: str = "",
+    after: str = "",
+) -> str:
+    """
+    Run a command between files, without holding the data in memory.
+
+    Args:
+        cmd: Command and arguments as list
+        env: Additional environment variables ('docker exec -e NAME' passes
+            one on without showing its value in the process list)
+        source: File for stdin
+        target: File for stdout
+        before: Text for stdin ahead of source
+        after: Text for stdin behind source
+
+    Returns:
+        What the command wrote to stderr
+
+    Raises:
+        PartError: The command failed
+    """
+    with tempfile.TemporaryFile() as errors:
+        process = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE if source else subprocess.DEVNULL,
+            stdout=target or subprocess.DEVNULL,
+            stderr=errors,
+            env={**os.environ, **(env or {})},
+        )
+        if source:
+            try:
+                with process.stdin as stdin:
+                    stdin.write(before.encode())
+                    shutil.copyfileobj(source, stdin)
+                    stdin.write(after.encode())
+            except BrokenPipeError:
+                # The command stopped reading; its exit code and stderr say why
+                pass
+        returncode = process.wait()
+        errors.seek(0)
+        stderr = errors.read().decode(errors="replace").strip()
+    if returncode != 0:
+        lines = stderr.splitlines()[-3:]
+        raise PartError(" / ".join(lines) or f"exit code {returncode}")
+    return stderr
+
+
+def dump_postgres(target: BinaryIO) -> None:
+    """Dump all PostgreSQL databases and roles, Forgejo's database included."""
+    pipe(
+        ["docker", "exec", "-e", "PGPASSWORD", "dev-postgres"]
+        + ["pg_dumpall", "-U", credential("postgres", "user")],
+        env={"PGPASSWORD": credential("postgres", "password")},
+        target=target,
+    )
+
+
+def restore_postgres(source: BinaryIO) -> None:
+    """Replace the databases in a pg_dumpall file and restore its roles."""
+    user = credential("postgres", "user")
+    password = credential("postgres", "password")
+
+    # The dump creates its databases but does not drop them, and it fills
+    # "postgres" without creating it.
+    databases = [
+        match.group(1).decode()
+        for match in (
+            re.match(rb"CREATE DATABASE (.+) WITH TEMPLATE = template0 ", line)
+            for line in source
+        )
+        if match
+    ]
+    source.seek(0)
+    drops = "".join(
+        f"DROP DATABASE IF EXISTS {name} WITH (FORCE);\n"
+        for name in [*databases, "postgres"]
+    )
+
+    stderr = pipe(
+        ["docker", "exec", "-i", "-e", "PGPASSWORD", "dev-postgres"]
+        + ["psql", "-X", "-q", "-U", user, "-d", "template1"],
+        env={"PGPASSWORD": password},
+        source=source,
+        before=drops + "CREATE DATABASE postgres TEMPLATE template0;\n",
+        # The dump brings the password of its time; services use Vault's.
+        after=f"\n\\connect postgres\nALTER ROLE \"{user}\" PASSWORD '{password}';\n",
+    )
+
+    # psql goes on after an error and still exits with 0. The one error to
+    # expect is the role this session uses, which cannot be dropped first.
+    errors = [
+        line
+        for line in stderr.splitlines()
+        if re.search(r"\b(ERROR|FATAL):", line)
+        and not re.search(r'ERROR: +role ".*" already exists', line)
+    ]
+    if errors:
+        raise PartError(f"{len(errors)} errors, the first: {errors[0]}")
+
+
+def dump_mysql(target: BinaryIO) -> None:
+    """Dump all MySQL databases and accounts."""
+    # As root: the account in the "user" field only sees its own database.
+    pipe(
+        ["docker", "exec", "-e", "MYSQL_PWD", "dev-mysql"]
+        + ["mysqldump", "-u", "root", "--all-databases", "--single-transaction"]
+        + ["--routines", "--events", "--hex-blob", "--flush-privileges"],
+        env={"MYSQL_PWD": credential("mysql", "root_password")},
+        target=target,
+    )
+
+
+def restore_mysql(source: BinaryIO) -> None:
+    """Load a dump of all MySQL databases and accounts."""
+    root_password = credential("mysql", "root_password")
+    user = credential("mysql", "user")
+    password = credential("mysql", "password")
+    pipe(
+        ["docker", "exec", "-i", "-e", "MYSQL_PWD", "dev-mysql"]
+        + ["mysql", "-u", "root"],
+        env={"MYSQL_PWD": root_password},
+        source=source,
+        # The dump brings the passwords of its time; services use Vault's.
+        after=(
+            "\nFLUSH PRIVILEGES;\nALTER USER IF EXISTS"
+            f" 'root'@'localhost' IDENTIFIED BY '{root_password}',"
+            f" 'root'@'%' IDENTIFIED BY '{root_password}',"
+            f" '{user}'@'%' IDENTIFIED BY '{password}';\n"
+        ),
+    )
+
+
+def mongo_tool(tool: str) -> List[str]:
+    """Return the command for a MongoDB tool that logs in from its environment."""
+    return (
+        ["docker", "exec", "-i", "-e", "MONGO_USER", "-e", "MONGO_PASSWORD"]
+        + ["dev-mongodb", "sh", "-c"]
+        + [
+            f'exec {tool} --username "$MONGO_USER" --password "$MONGO_PASSWORD"'
+            " --authenticationDatabase admin"
+        ]
+    )
+
+
+def dump_mongodb(target: BinaryIO) -> None:
+    """Dump all MongoDB databases and users."""
+    pipe(
+        mongo_tool("mongodump --archive"),
+        env={
+            "MONGO_USER": credential("mongodb", "user"),
+            "MONGO_PASSWORD": credential("mongodb", "password"),
+        },
+        target=target,
+    )
+
+
+def restore_mongodb(source: BinaryIO) -> None:
+    """Replace the MongoDB collections in an archive and restore its users."""
+    user = credential("mongodb", "user")
+    password = credential("mongodb", "password")
+    login = {"MONGO_USER": user, "MONGO_PASSWORD": password}
+    # Restoring the users can replace the one from Vault with an older
+    # password, so another one does it and then sets Vault's password again.
+    helper = {
+        "MONGO_USER": "devstack_restore",
+        "MONGO_PASSWORD": secrets.token_hex(16),
+    }
+
+    def admin(env: Dict[str, str], script: str) -> None:
+        with tempfile.TemporaryFile() as commands:
+            commands.write(script.encode())
+            commands.seek(0)
+            pipe(
+                mongo_tool(
+                    "mongosh --quiet 'mongodb://127.0.0.1/admin?serverSelectionTimeoutMS=30000'"
+                ),
+                env=env,
+                source=commands,
+            )
+
+    admin(
+        login,
+        f"if (db.getUser({json.dumps(helper['MONGO_USER'])}))"
+        f" db.dropUser({json.dumps(helper['MONGO_USER'])});\n"
+        f"db.createUser({{user: {json.dumps(helper['MONGO_USER'])},"
+        f" pwd: {json.dumps(helper['MONGO_PASSWORD'])}, roles: ['root']}});\n",
+    )
+    pipe(
+        mongo_tool("mongorestore --archive --drop --nsExclude 'admin.system.*'"),
+        env=helper,
+        source=source,
+    )
+    source.seek(0)
+    pipe(
+        mongo_tool("mongorestore --archive --nsInclude 'admin.system.*'"),
+        env=helper,
+        source=source,
+    )
+    admin(
+        helper,
+        f"db.updateUser({json.dumps(user)}, {{pwd: {json.dumps(password)}}});\n"
+        f"db.dropUser({json.dumps(helper['MONGO_USER'])});\n",
+    )
+
+
+def forgejo_volume(script: str) -> List[str]:
+    """Return the command for a shell script in a container with Forgejo's data."""
+    image = docker_output("inspect", "-f", "{{.Image}}", "dev-forgejo")
+    if not image:
+        raise PartError("dev-forgejo does not exist, start it first")
+    return ["docker", "run", "--rm", "-i", "--network", "none"] + [
+        "--volumes-from",
+        "dev-forgejo",
+        "--entrypoint",
+        "sh",
+        image,
+        "-c",
+        script,
+    ]
+
+
+def dump_forgejo(target: BinaryIO) -> None:
+    """Archive Forgejo's repositories, uploads and configuration."""
+    # tar fails on files that change while it reads them
+    command = forgejo_volume("tar czf - /data")
+    if docker_output("pause", "dev-forgejo") is None:
+        raise PartError("cannot pause dev-forgejo")
+    try:
+        pipe(command, target=target)
+    finally:
+        docker_output("unpause", "dev-forgejo")
+
+
+def restore_forgejo(source: BinaryIO) -> None:
+    """Replace Forgejo's data volume; restore() has stopped Forgejo."""
+    pipe(
+        forgejo_volume("find /data -mindepth 1 -delete && tar xzf - -C /"),
+        source=source,
+    )
+
+
+DUMPS = {
+    "postgres": dump_postgres,
+    "mysql": dump_mysql,
+    "mongodb": dump_mongodb,
+    "forgejo": dump_forgejo,
+}
+
+RESTORES = {
+    "postgres": restore_postgres,
+    "mysql": restore_mysql,
+    "mongodb": restore_mongodb,
+    "forgejo": restore_forgejo,
+}
+
+
+def run_part(action: Callable[[], None], name: str, doing: str, done: str) -> str:
+    """Run one part of a backup or restore, and return why it failed, or ''."""
+    with console.status(f"{doing} {name}..."):
+        try:
+            action()
+        except (PartError, OSError) as e:
+            reason = str(e)
+        else:
+            reason = ""
+    if reason:
+        console.print(f"[red]✗ {name}:[/red] {escape(reason)}", soft_wrap=True)
+    else:
+        console.print(f"[green]✓ {name} {done}[/green]")
+    return reason
+
+
+def backup_service(service: str, backup_dir: Path) -> None:
+    """Dump one service into the backup directory."""
+    name, filename, _ = BACKUP_PARTS[service]
+    if not is_running(service):
+        raise PartError(
+            f"dev-{service} is not running. Start it, or leave {name} out with"
+            f" --skip {service}"
+        )
+    path = backup_dir / filename
+    try:
+        with open(path, "wb") as target:
+            DUMPS[service](target)
+    except PartError:
+        path.unlink()
+        raise
+
+
+def restore_service(service: str, path: Path, passphrase: Optional[str]) -> None:
+    """Restore one service from its file in a backup directory."""
+    if service != "forgejo" and not is_running(service):
+        raise PartError(f"dev-{service} is not running, start it first")
+    with tempfile.TemporaryDirectory() as plain_dir:
+        if path.suffix == ".gpg":
+            plain = Path(plain_dir) / path.stem
+            if not decrypt_file_gpg(path, passphrase, plain):
+                raise PartError("decryption failed")
+            path = plain
+        with open(path, "rb") as source:
+            RESTORES[service](source)
+
+
+def missing_parts(backup_dir: Path) -> Dict[str, str]:
+    """Return the services a backup should have but has not, and why."""
+    manifest = json.loads((backup_dir / "manifest.json").read_text())
+    failed = manifest.get("failed", {})
+    return {
+        service: failed.get(service, "reason not recorded")
+        for service in BACKUP_PARTS
+        if service not in manifest["databases"]
+        and service not in manifest.get("skipped", {})
+    }
+
+
+def part_names(services: Iterable[str]) -> str:
+    """Return the names of services as a list to read."""
+    return ", ".join(BACKUP_PARTS[service][0] for service in services)
+
+
+def check_docker() -> None:
+    """Exit unless Docker answers."""
+    if docker_output("info", "-f", "{{.ServerVersion}}") is None:
+        console.print("[red]Error: Docker is not reachable[/red]")
+        console.print("[yellow]Start with:[/yellow] ./devstack start\n")
+        sys.exit(1)
+
+
+# ==============================================================================
+# Backup Manifests and Encryption
+# ==============================================================================
+
+
 def create_backup_manifest(
     backup_dir: Path,
     backup_type: str = "full",
@@ -359,6 +764,8 @@ def create_backup_manifest(
     previous_backup: Optional[str] = None,
     start_time: float = None,
     encrypted: bool = False,
+    failed: Optional[Dict[str, str]] = None,
+    skipped: Optional[Dict[str, str]] = None,
 ) -> Dict:
     """
     Create a backup manifest file with metadata and checksums.
@@ -370,6 +777,8 @@ def create_backup_manifest(
         previous_backup: Previous backup ID in incremental chain
         start_time: Backup start timestamp
         encrypted: Whether backup files are encrypted
+        failed: Services that could not be backed up, with the reason
+        skipped: Services left out on purpose or not installed, with the reason
 
     Returns:
         Manifest dictionary
@@ -384,6 +793,8 @@ def create_backup_manifest(
         "base_backup": base_backup,
         "previous_backup": previous_backup,
         "encrypted": encrypted,
+        "failed": failed or {},
+        "skipped": skipped or {},
         "databases": {},
         "config": {},
         "total_size_bytes": 0,
@@ -400,14 +811,7 @@ def create_backup_manifest(
         }
 
     # Track database backups
-    db_files = {
-        "postgres": "postgres_all.sql",
-        "mysql": "mysql_all.sql",
-        "mongodb": "mongodb_dump.archive",
-        "forgejo": "forgejo_data.tar.gz",
-    }
-
-    for db_name, filename in db_files.items():
+    for db_name, (_, filename, _) in BACKUP_PARTS.items():
         # Check for both encrypted and unencrypted versions
         file_path = backup_dir / filename
         encrypted_file_path = backup_dir / (filename + ".gpg")
@@ -468,7 +872,7 @@ def find_latest_full_backup() -> Optional[str]:
     Returns:
         Backup directory name (e.g., "20251117_080000") or None
     """
-    backups_dir = Path.cwd() / "backups"
+    backups_dir = SCRIPT_DIR / "backups"
     if not backups_dir.exists():
         return None
 
@@ -481,16 +885,12 @@ def find_latest_full_backup() -> Optional[str]:
             try:
                 with open(manifest_file, "r") as f:
                     manifest = json.load(f)
-                    if manifest.get("backup_type") == "full":
+                    if manifest.get("backup_type") == "full" and not missing_parts(
+                        backup_dir
+                    ):
                         return backup_dir.name
             except Exception:
                 continue
-
-    # If no manifest files exist, assume all backups are full
-    # Return the most recent backup directory
-    for backup_dir in sorted(backups_dir.iterdir(), reverse=True):
-        if backup_dir.is_dir() and backup_dir.name[0].isdigit():
-            return backup_dir.name
 
     return None
 
@@ -817,9 +1217,15 @@ def verify_backup_integrity(backup_dir: Path) -> Tuple[bool, Dict]:  # noqa: C90
                         {"file": filename, "status": "error", "size": 0}
                     )
 
+    # Verify that no service is missing
+    missing = missing_parts(backup_dir)
+    for service, reason in missing.items():
+        report["errors"].append(f"{part_names([service])}: NOT IN BACKUP ({reason})")
+
     # Success if all files verified
     success = (
-        report["files_failed"] == 0
+        not missing
+        and report["files_failed"] == 0
         and report["files_verified"] == report["files_total"]
     )
     return success, report
@@ -1524,7 +1930,7 @@ def reset():
     "--incremental",
     "-i",
     is_flag=True,
-    help="Create incremental backup (Forgejo only, databases remain full)",
+    help="Record the latest full backup as base (services are still backed up in full)",
 )
 @click.option(
     "--full",
@@ -1538,30 +1944,34 @@ def reset():
     is_flag=True,
     help="Encrypt backup files with GPG (AES256 symmetric encryption)",
 )
-def backup(incremental, full, encrypt):  # noqa: C901 -- known complex; split it before adding branches
+@click.option(
+    "--skip",
+    multiple=True,
+    type=click.Choice(list(BACKUP_PARTS)),
+    help="Leave a service out (can be repeated)",
+)
+def backup(incremental, full, encrypt, skip):  # noqa: C901 -- known complex; split it before adding branches
     """
     Backup all service data to timestamped directory.
 
-    \b
-    Backup Types:
-      Full Backup (default):
-        - Complete dump of all databases and services
-        - Serves as baseline for incremental chain
-        - Use --full to force full backup
-
-      Incremental Backup (--incremental):
-        - PostgreSQL, MySQL, MongoDB: Always full dumps (small datasets)
-        - Forgejo: Incremental with rsync (large git repos)
-        - Requires previous full backup as base
+    Logs in with the accounts that vault-bootstrap stored in Vault. If the data
+    of an installed service cannot be backed up, the backup is INCOMPLETE: the
+    last line says what is missing, and the exit code is 1.
 
     \b
     Backup includes:
-      - PostgreSQL: Complete dump of all databases
-      - MySQL: Complete dump of all databases
-      - MongoDB: Binary archive dump
-      - Forgejo: Tarball or incremental rsync
+      - PostgreSQL: All databases and roles, Forgejo's database included
+      - MySQL: All databases and accounts
+      - MongoDB: All databases and users
+      - Forgejo: Repositories, uploads and configuration
+        (Forgejo is paused while they are read)
       - .env file: Configuration backup
-      - manifest.json: Metadata, checksums, backup chain info
+      - manifest.json: Metadata, checksums, what is missing and why
+
+    \b
+    NOT included:
+      - Vault: Use scripts/vault-backup.sh
+      - Redis and RabbitMQ
 
     \b
     Backup location: ./backups/YYYYMMDD_HHMMSS/
@@ -1570,333 +1980,109 @@ def backup(incremental, full, encrypt):  # noqa: C901 -- known complex; split it
     EXAMPLES:
       # Full backup (default)
       ./devstack backup
+      # Encrypted backup
+      ./devstack backup --encrypt
+      # Without MySQL, for example because it is stopped
+      ./devstack backup --skip mysql
 
-      # Force full backup
-      ./devstack backup --full
-
-      # Incremental backup (Forgejo only)
-      ./devstack backup --incremental
+    \b
+    EXIT CODES:
+      0 - Everything that is installed and not skipped is in the backup
+      1 - The backup is incomplete, or there is none
     """
     console.print("\n[cyan]═══ DevStack Core - Backup ═══[/cyan]\n")
+    check_docker()
 
-    if not check_colima_status():
-        console.print("[red]Error: Colima is not running[/red]")
-        console.print("[yellow]Start with:[/yellow] ./devstack start\n")
-        return
+    passphrase = None
+    if encrypt:
+        passphrase = get_backup_passphrase(prompt_if_missing=True)
+        if not passphrase:
+            console.print("[red]Error: No passphrase, so no encrypted backup[/red]\n")
+            sys.exit(1)
 
     # Determine backup type
     backup_type = "full"
     base_backup = None
-    previous_backup = None
 
     if incremental and not full:
         # Check if a full backup exists
         base_backup = find_latest_full_backup()
         if base_backup:
             backup_type = "incremental"
-            previous_backup = base_backup
             console.print(f"[cyan]Incremental backup based on:[/cyan] {base_backup}")
+            console.print("[yellow]Every service is still backed up in full[/yellow]")
         else:
             console.print(
                 "[yellow]No full backup found, creating full backup instead[/yellow]"
             )
-            backup_type = "full"
-
-    if backup_type == "full":
-        console.print("[cyan]Creating full backup[/cyan]")
-    else:
-        console.print("[cyan]Creating incremental backup (Forgejo only)[/cyan]")
 
     # Create backup directory
     backup_dir = SCRIPT_DIR / "backups" / datetime.now().strftime("%Y%m%d_%H%M%S")
     backup_dir.mkdir(parents=True, exist_ok=True)
     start_time = time.time()
 
-    console.print(f"[cyan]Backup location:[/cyan] {backup_dir}\n")
+    console.print(f"[cyan]Backup location:[/cyan] {backup_dir}\n", soft_wrap=True)
 
-    with Progress(
-        SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
-        console=console,
-    ) as progress:
-        # Backup PostgreSQL
-        task = progress.add_task("Backing up PostgreSQL...", total=None)
-        # Get PostgreSQL password from Vault using AppRole
-        postgres_pass = get_vault_secret(
-            "secret/postgres", "password", use_approle=True
-        )
-
-        if postgres_pass:
-            # Use PGPASSWORD environment variable for authentication
-            env = os.environ.copy()
-            env["PGPASSWORD"] = postgres_pass
-            returncode, stdout, _ = run_command(
-                [
-                    "docker",
-                    "compose",
-                    "exec",
-                    "-T",
-                    "-e",
-                    f"PGPASSWORD={postgres_pass}",
-                    "postgres",
-                    "pg_dumpall",
-                    "-U",
-                    "devuser",
-                ],
-                capture=True,
-                check=False,
-                env=env,
-            )
-            if returncode == 0:
-                (backup_dir / "postgres_all.sql").write_text(stdout)
-                progress.update(
-                    task, description="[green]✓ PostgreSQL backed up[/green]"
-                )
-            else:
-                progress.update(
-                    task, description="[yellow]⚠ PostgreSQL backup failed[/yellow]"
-                )
+    failed = {}
+    skipped = {}
+    for service, (name, _, _) in BACKUP_PARTS.items():
+        if service in skip:
+            skipped[service] = "left out with --skip"
+        elif not has_data(service):
+            skipped[service] = "not installed"
         else:
-            progress.update(
-                task,
-                description="[yellow]⚠ PostgreSQL backup skipped (no password)[/yellow]",
+            reason = run_part(
+                partial(backup_service, service, backup_dir),
+                name,
+                "Backing up",
+                "backed up",
             )
+            if reason:
+                failed[service] = reason
+            continue
+        console.print(f"[yellow]- {name}: {skipped[service]}[/yellow]")
 
-        # Backup MySQL
-        task = progress.add_task("Backing up MySQL...", total=None)
-        # Get MySQL user password from Vault using AppRole (use devuser instead of root)
-        mysql_pass = get_vault_secret("secret/mysql", "password", use_approle=True)
-        mysql_user = "devuser"  # Use devuser which has backup privileges
+    # Backup .env file
+    if ENV_FILE.exists():
+        shutil.copy(ENV_FILE, backup_dir / ".env.backup")
+        console.print("[green]✓ .env file backed up[/green]")
 
-        if mysql_pass:
-            # Use docker exec directly to properly pass environment variables
-            returncode, stdout, stderr = run_command(
-                [
-                    "docker",
-                    "exec",
-                    "-e",
-                    f"MYSQL_PWD={mysql_pass}",
-                    "dev-mysql",
-                    "mysqldump",
-                    "-u",
-                    mysql_user,
-                    "--all-databases",
-                    "--no-tablespaces",
-                ],
-                capture=True,
-                check=False,
-            )
-            if returncode == 0:
-                (backup_dir / "mysql_all.sql").write_text(stdout)
-                progress.update(task, description="[green]✓ MySQL backed up[/green]")
-            else:
-                error_msg = stderr.strip() if stderr else f"exit code {returncode}"
-                progress.update(
-                    task,
-                    description=f"[yellow]⚠ MySQL backup failed: {error_msg}[/yellow]",
-                )
-        else:
-            progress.update(
-                task,
-                description="[yellow]⚠ MySQL backup skipped (no password)[/yellow]",
-            )
+    # Encrypt backup files if requested
+    unencrypted = []
+    if encrypt:
+        for file_path in sorted(backup_dir.iterdir()):
+            if not encrypt_file_gpg(file_path, passphrase):
+                unencrypted.append(file_path.name)
+        if not unencrypted:
+            console.print("[green]✓ Files encrypted[/green]")
 
-        # Backup MongoDB
-        task = progress.add_task("Backing up MongoDB...", total=None)
-        # Get MongoDB credentials from Vault using AppRole
-        mongo_user = (
-            get_vault_secret("secret/mongodb", "user", use_approle=True) or "devuser"
-        )
-        mongo_pass = get_vault_secret("secret/mongodb", "password", use_approle=True)
+    manifest = create_backup_manifest(
+        backup_dir=backup_dir,
+        backup_type=backup_type,
+        base_backup=base_backup,
+        previous_backup=base_backup,
+        start_time=start_time,
+        encrypted=encrypt,
+        failed=failed,
+        skipped=skipped,
+    )
 
-        if mongo_pass:
-            try:
-                # Use docker exec to pass authentication credentials
-                result = subprocess.run(
-                    [
-                        "docker",
-                        "exec",
-                        "dev-mongodb",
-                        "mongodump",
-                        "--username",
-                        mongo_user,
-                        "--password",
-                        mongo_pass,
-                        "--authenticationDatabase",
-                        "admin",
-                        "--archive",
-                    ],
-                    capture_output=True,
-                    check=False,
-                )
-                if result.returncode == 0:
-                    (backup_dir / "mongodb_dump.archive").write_bytes(result.stdout)
-                    progress.update(
-                        task, description="[green]✓ MongoDB backed up[/green]"
-                    )
-                else:
-                    stderr_msg = (
-                        result.stderr.decode()
-                        if result.stderr
-                        else f"exit code {result.returncode}"
-                    )
-                    progress.update(
-                        task,
-                        description=f"[yellow]⚠ MongoDB backup failed: {stderr_msg[:50]}[/yellow]",
-                    )
-            except Exception as e:
-                progress.update(
-                    task, description=f"[yellow]⚠ MongoDB backup error: {e}[/yellow]"
-                )
-        else:
-            progress.update(
-                task,
-                description="[yellow]⚠ MongoDB backup skipped (no password)[/yellow]",
-            )
-
-        # Backup Forgejo (incremental support with rsync)
-        task = progress.add_task("Backing up Forgejo...", total=None)
-        try:
-            if backup_type == "incremental" and base_backup:
-                # Incremental backup using rsync with hard-link deduplication
-                # Note: This is a simplified approach - full tar backup is used for now
-                # as rsync requires host filesystem access, not practical with Docker volumes
-                # Future enhancement: Use docker cp + rsync on host
-                progress.update(
-                    task,
-                    description="[yellow]ℹ Forgejo: Using full backup (incremental via rsync not yet supported)[/yellow]",
-                )
-
-            # Perform full tarball backup (works for both full and incremental)
-            result = subprocess.run(
-                [
-                    "docker",
-                    "compose",
-                    "exec",
-                    "-T",
-                    "forgejo",
-                    "tar",
-                    "czf",
-                    "-",
-                    "/data",
-                ],
-                capture_output=True,
-                check=False,
-            )
-            if result.returncode == 0:
-                (backup_dir / "forgejo_data.tar.gz").write_bytes(result.stdout)
-                if backup_type == "incremental":
-                    progress.update(
-                        task, description="[green]✓ Forgejo backed up (full)[/green]"
-                    )
-                else:
-                    progress.update(
-                        task, description="[green]✓ Forgejo backed up[/green]"
-                    )
-            else:
-                progress.update(
-                    task, description="[yellow]⚠ Forgejo backup failed[/yellow]"
-                )
-        except Exception as e:
-            progress.update(
-                task, description=f"[yellow]⚠ Forgejo backup error: {e}[/yellow]"
-            )
-
-        # Backup .env file
-        if ENV_FILE.exists():
-            import shutil
-
-            shutil.copy(ENV_FILE, backup_dir / ".env.backup")
-            progress.add_task("[green]✓ .env file backed up[/green]", total=None)
-
-        # Encrypt backup files if requested
-        if encrypt:
-            task = progress.add_task("Encrypting backup files...", total=None)
-
-            # Get or create passphrase
-            passphrase = get_backup_passphrase(prompt_if_missing=True)
-            if not passphrase:
-                progress.update(
-                    task,
-                    description="[red]✗ Encryption cancelled (no passphrase)[/red]",
-                )
-                encrypt = False  # Disable encryption for manifest
-            else:
-                # List of files to encrypt
-                files_to_encrypt = []
-                for file_path in backup_dir.iterdir():
-                    if file_path.name != "manifest.json" and file_path.is_file():
-                        files_to_encrypt.append(file_path)
-
-                # Encrypt each file
-                encrypted_count = 0
-                failed_count = 0
-                for file_path in files_to_encrypt:
-                    if encrypt_file_gpg(file_path, passphrase):
-                        encrypted_count += 1
-                    else:
-                        failed_count += 1
-
-                if failed_count == 0:
-                    progress.update(
-                        task,
-                        description=f"[green]✓ {encrypted_count} files encrypted[/green]",
-                    )
-                else:
-                    progress.update(
-                        task,
-                        description=f"[yellow]⚠ {encrypted_count} encrypted, {failed_count} failed[/yellow]",
-                    )
-
-        # Generate backup manifest with checksums
-        task = progress.add_task("Generating backup manifest...", total=None)
-        manifest = None
-        try:
-            manifest = create_backup_manifest(
-                backup_dir=backup_dir,
-                backup_type=backup_type,
-                base_backup=base_backup,
-                previous_backup=previous_backup,
-                start_time=start_time,
-                encrypted=encrypt,
-            )
-            progress.update(task, description="[green]✓ Manifest created[/green]")
-        except Exception as e:
-            progress.update(
-                task, description=f"[yellow]⚠ Manifest creation failed: {e}[/yellow]"
-            )
-
-    # Show backup summary
-    console.print(f"\n[green]✓ Backup completed:[/green] {backup_dir}")
-    console.print(f"[cyan]Backup type:[/cyan] {backup_type}")
-
-    if manifest:
+    # Show backup summary; the last line says whether to rely on this backup
+    size = manifest["total_size_bytes"] / (1024 * 1024)
+    console.print(f"\n[cyan]Backup type:[/cyan] {backup_type}")
+    console.print(f"[cyan]Backup size:[/cyan] {size:.1f} MB")
+    if failed or unencrypted:
+        problems = []
+        if failed:
+            problems.append(f"{part_names(failed)} not backed up")
+        if unencrypted:
+            problems.append(f"{', '.join(unencrypted)} not encrypted")
         console.print(
-            f"[cyan]Total size:[/cyan] {manifest['total_size_bytes']:,} bytes ({manifest['total_size_bytes'] / 1024:.1f} KB)"
+            f"\n[red]✗ BACKUP INCOMPLETE: {'; '.join(problems)}:[/red] {backup_dir}",
+            soft_wrap=True,
         )
-        console.print(f"[cyan]Duration:[/cyan] {manifest['duration_seconds']} seconds")
-        console.print(
-            f"[cyan]Files backed up:[/cyan] {len(manifest['databases'])} databases + config"
-        )
-        console.print(
-            f"[cyan]Encrypted:[/cyan] {'Yes (AES256)' if manifest['encrypted'] else 'No'}"
-        )
-
-        if backup_type == "incremental":
-            console.print(f"[cyan]Base backup:[/cyan] {base_backup}")
-    else:
-        # Fallback if manifest creation failed
-        try:
-            result = subprocess.run(
-                ["/usr/bin/du", "-sh", str(backup_dir)], capture_output=True, text=True
-            )
-            size = result.stdout.split()[0]
-            console.print(f"[cyan]Backup size:[/cyan] {size}")
-        except Exception:
-            # du command failed or output format unexpected - skip size display
-            pass
-
-    console.print("")
+        sys.exit(1)
+    console.print(f"\n[green]✓ Backup completed:[/green] {backup_dir}", soft_wrap=True)
 
 
 @cli.command()
@@ -1927,15 +2113,15 @@ def restore(backup_name):  # noqa: C901 -- known complex; split it before adding
       ./devstack restore 20250110_143022
 
       # Typical restore workflow
-      ./devstack stop                    # Stop services first
+      ./devstack start                   # The services must be running
       ./devstack restore 20250110_143022 # Restore backup
-      ./devstack start                   # Restart services
+      ./devstack restart                 # Restart services
 
     \b
     RESTORED DATA:
-      - PostgreSQL: All databases and tables
-      - MySQL: All databases and tables
-      - MongoDB: All collections and documents
+      - PostgreSQL: All databases and roles
+      - MySQL: All databases and accounts
+      - MongoDB: All databases and users
       - Forgejo: Git repositories, uploads, and configuration
       - .env file: Environment configuration
 
@@ -1943,8 +2129,15 @@ def restore(backup_name):  # noqa: C901 -- known complex; split it before adding
     NOTES:
       - Always create a backup before restoring: ./devstack backup
       - Restoration will prompt for confirmation before proceeding
-      - Services should be running during restore
+      - Services must be running during restore; Forgejo is stopped meanwhile
       - Restart services after restore to pick up changes
+      - The accounts from Vault keep the passwords that are in Vault now
+      - Databases created after the backup are not removed
+
+    \b
+    EXIT CODES:
+      0 - Everything in the backup was restored
+      1 - A part was not restored, or the backup is damaged
     """
     console.print("\n[cyan]═══ DevStack Core - Restore ═══[/cyan]\n")
 
@@ -2002,13 +2195,31 @@ def restore(backup_name):  # noqa: C901 -- known complex; split it before adding
     if not backup_dir.exists():
         console.print(f"[red]Error: Backup not found:[/red] {backup_dir}\n")
         console.print("[cyan]List available backups:[/cyan] ./devstack restore\n")
-        return
+        sys.exit(1)
 
-    # Check if services are running
-    if not check_colima_status():
-        console.print("[red]Error: Colima is not running[/red]")
-        console.print("[yellow]Start with:[/yellow] ./devstack start\n")
-        return
+    check_docker()
+
+    # A damaged file must not replace good data
+    if (backup_dir / "manifest.json").exists():
+        _, report = verify_backup_integrity(backup_dir)
+        damaged = [d["file"] for d in report["details"] if d["status"] != "ok"]
+        if damaged:
+            console.print(
+                f"[red]Error: Missing or damaged: {', '.join(damaged)}."
+                " Nothing was restored.[/red]\n"
+            )
+            sys.exit(1)
+
+    files = {}
+    for service, (_, filename, _) in BACKUP_PARTS.items():
+        for path in (backup_dir / filename, backup_dir / f"{filename}.gpg"):
+            if path.exists():
+                files[service] = path
+    absent = [service for service in BACKUP_PARTS if service not in files]
+    if absent:
+        console.print(
+            f"[yellow]Not in this backup, stays as it is: {part_names(absent)}[/yellow]\n"
+        )
 
     # Confirm restoration
     console.print(
@@ -2016,410 +2227,64 @@ def restore(backup_name):  # noqa: C901 -- known complex; split it before adding
     )
     console.print("[red]This operation cannot be undone![/red]\n")
 
-    import click
-
     if not click.confirm("Are you sure you want to continue?", default=False):
         console.print("\n[yellow]Restore cancelled.[/yellow]\n")
         return
 
-    console.print(f"\n[cyan]Restoring from:[/cyan] {backup_dir}\n")
-
-    # Check if backup is encrypted
-    manifest_file = backup_dir / "manifest.json"
-    is_encrypted = False
-    passphrase = None
-
-    if manifest_file.exists():
-        try:
-            with open(manifest_file, "r") as f:
-                manifest = json.load(f)
-                is_encrypted = manifest.get("encrypted", False)
-        except Exception as e:
-            console.print(f"[yellow]Warning: Could not read manifest: {e}[/yellow]")
+    console.print(f"\n[cyan]Restoring from:[/cyan] {backup_dir}\n", soft_wrap=True)
 
     # If encrypted, get passphrase
-    if is_encrypted:
+    passphrase = None
+    if any(backup_dir.glob("*.gpg")):
         console.print("[cyan]This backup is encrypted.[/cyan]")
-        passphrase = get_backup_passphrase(prompt_if_missing=True)
+        passphrase = get_backup_passphrase()
         if not passphrase:
             console.print(
-                "[red]Error: Passphrase required for encrypted backup[/red]\n"
+                "[red]Error: Passphrase required for encrypted backup:[/red]"
+                f" {VAULT_CONFIG_DIR / 'backup-passphrase'}\n",
+                soft_wrap=True,
             )
-            return
-        console.print("[green]✓ Passphrase loaded[/green]\n")
+            sys.exit(1)
 
-    with Progress(
-        SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
-        console=console,
-    ) as progress:
-        # Restore PostgreSQL
-        postgres_backup = (
-            backup_dir / "postgres_all.sql.gpg"
-            if is_encrypted
-            else backup_dir / "postgres_all.sql"
+    # Forgejo writes to its database, so it must not run while that is replaced
+    stop_forgejo = is_running("forgejo") and bool(
+        {"postgres", "forgejo"} & files.keys()
+    )
+    if stop_forgejo:
+        run_command(["docker", "stop", "dev-forgejo"], capture=True)
+
+    failed = []
+    try:
+        for service, path in files.items():
+            name = BACKUP_PARTS[service][0]
+            restore_part = partial(restore_service, service, path, passphrase)
+            if run_part(restore_part, name, "Restoring", "restored"):
+                failed.append(name)
+    finally:
+        if stop_forgejo:
+            run_command(["docker", "start", "dev-forgejo"], capture=True)
+
+    # Restore .env file
+    env_backup = backup_dir / ".env.backup"
+    env_backup_encrypted = backup_dir / ".env.backup.gpg"
+    if env_backup.exists():
+        shutil.copy(env_backup, ENV_FILE)
+    elif env_backup_encrypted.exists():
+        if not decrypt_file_gpg(env_backup_encrypted, passphrase, ENV_FILE):
+            failed.append(".env file")
+
+    if failed:
+        console.print(
+            f"\n[red]✗ RESTORE INCOMPLETE: {', '.join(failed)} not restored from:[/red]"
+            f" {backup_dir}",
+            soft_wrap=True,
         )
-        if postgres_backup.exists():
-            task = progress.add_task("Restoring PostgreSQL...", total=None)
-            try:
-                if is_encrypted:
-                    # Decrypt to temporary file
-                    import tempfile
-
-                    with tempfile.NamedTemporaryFile(
-                        mode="w", suffix=".sql", delete=False
-                    ) as temp_file:
-                        temp_path = Path(temp_file.name)
-
-                    if decrypt_file_gpg(postgres_backup, passphrase, temp_path):
-                        with open(temp_path, "r") as f:
-                            returncode, _, _ = run_command(
-                                [
-                                    "docker",
-                                    "compose",
-                                    "exec",
-                                    "-T",
-                                    "postgres",
-                                    "psql",
-                                    "-U",
-                                    "dev_admin",
-                                    "postgres",
-                                ],
-                                capture=False,
-                                check=False,
-                                input=f.read(),
-                            )
-                        temp_path.unlink()  # Clean up temp file
-                    else:
-                        progress.update(
-                            task,
-                            description="[red]✗ PostgreSQL decryption failed[/red]",
-                        )
-                        returncode = 1
-                else:
-                    with open(postgres_backup, "r") as f:
-                        returncode, _, _ = run_command(
-                            [
-                                "docker",
-                                "compose",
-                                "exec",
-                                "-T",
-                                "postgres",
-                                "psql",
-                                "-U",
-                                "dev_admin",
-                                "postgres",
-                            ],
-                            capture=False,
-                            check=False,
-                            input=f.read(),
-                        )
-
-                if returncode == 0:
-                    progress.update(
-                        task, description="[green]✓ PostgreSQL restored[/green]"
-                    )
-                else:
-                    progress.update(
-                        task, description="[yellow]⚠ PostgreSQL restore failed[/yellow]"
-                    )
-            except Exception as e:
-                progress.update(
-                    task, description=f"[red]✗ PostgreSQL restore error: {e}[/red]"
-                )
-
-        # Restore MySQL
-        mysql_backup = (
-            backup_dir / "mysql_all.sql.gpg"
-            if is_encrypted
-            else backup_dir / "mysql_all.sql"
-        )
-        if mysql_backup.exists():
-            task = progress.add_task("Restoring MySQL...", total=None)
-            # Get MySQL password from Vault
-            token = get_vault_token()
-            if token:
-                returncode, mysql_pass, _ = run_command(
-                    [
-                        "docker",
-                        "exec",
-                        "dev-vault",
-                        "vault",
-                        "kv",
-                        "get",
-                        "-field=password",
-                        "secret/mysql",
-                    ],
-                    capture=True,
-                    check=False,
-                    env={"VAULT_TOKEN": token, "VAULT_ADDR": "http://localhost:8200"},
-                )
-                mysql_pass = mysql_pass.strip() if returncode == 0 else ""
-            else:
-                mysql_pass = ""
-
-            if mysql_pass:
-                try:
-                    # Use MYSQL_PWD environment variable to avoid password exposure in process list
-                    env = os.environ.copy()
-                    env["MYSQL_PWD"] = mysql_pass
-
-                    if is_encrypted:
-                        # Decrypt to temporary file
-                        import tempfile
-
-                        with tempfile.NamedTemporaryFile(
-                            mode="w", suffix=".sql", delete=False
-                        ) as temp_file:
-                            temp_path = Path(temp_file.name)
-
-                        if decrypt_file_gpg(mysql_backup, passphrase, temp_path):
-                            with open(temp_path, "r") as f:
-                                returncode, _, _ = run_command(
-                                    [
-                                        "docker",
-                                        "compose",
-                                        "exec",
-                                        "-T",
-                                        "-e",
-                                        f"MYSQL_PWD={mysql_pass}",
-                                        "mysql",
-                                        "mysql",
-                                        "-u",
-                                        "root",
-                                    ],
-                                    capture=False,
-                                    check=False,
-                                    input=f.read(),
-                                    env=env,
-                                )
-                            temp_path.unlink()  # Clean up temp file
-                        else:
-                            progress.update(
-                                task, description="[red]✗ MySQL decryption failed[/red]"
-                            )
-                            returncode = 1
-                    else:
-                        with open(mysql_backup, "r") as f:
-                            returncode, _, _ = run_command(
-                                [
-                                    "docker",
-                                    "compose",
-                                    "exec",
-                                    "-T",
-                                    "-e",
-                                    f"MYSQL_PWD={mysql_pass}",
-                                    "mysql",
-                                    "mysql",
-                                    "-u",
-                                    "root",
-                                ],
-                                capture=False,
-                                check=False,
-                                input=f.read(),
-                                env=env,
-                            )
-
-                    if returncode == 0:
-                        progress.update(
-                            task, description="[green]✓ MySQL restored[/green]"
-                        )
-                    else:
-                        progress.update(
-                            task, description="[yellow]⚠ MySQL restore failed[/yellow]"
-                        )
-                except Exception as e:
-                    progress.update(
-                        task, description=f"[red]✗ MySQL restore error: {e}[/red]"
-                    )
-            else:
-                progress.update(
-                    task,
-                    description="[yellow]⚠ MySQL restore skipped (no password)[/yellow]",
-                )
-
-        # Restore MongoDB
-        mongodb_backup = (
-            backup_dir / "mongodb_dump.archive.gpg"
-            if is_encrypted
-            else backup_dir / "mongodb_dump.archive"
-        )
-        if mongodb_backup.exists():
-            task = progress.add_task("Restoring MongoDB...", total=None)
-            try:
-                import subprocess
-
-                if is_encrypted:
-                    # Decrypt to temporary file
-                    import tempfile
-
-                    with tempfile.NamedTemporaryFile(
-                        suffix=".archive", delete=False
-                    ) as temp_file:
-                        temp_path = Path(temp_file.name)
-
-                    if decrypt_file_gpg(mongodb_backup, passphrase, temp_path):
-                        with open(temp_path, "rb") as f:
-                            result = subprocess.run(
-                                [
-                                    "docker",
-                                    "compose",
-                                    "exec",
-                                    "-T",
-                                    "mongodb",
-                                    "mongorestore",
-                                    "--archive",
-                                    "--drop",
-                                ],
-                                input=f.read(),
-                                capture_output=True,
-                                check=False,
-                            )
-                        temp_path.unlink()  # Clean up temp file
-                    else:
-                        progress.update(
-                            task, description="[red]✗ MongoDB decryption failed[/red]"
-                        )
-                        result = subprocess.CompletedProcess([], 1)
-                else:
-                    with open(mongodb_backup, "rb") as f:
-                        result = subprocess.run(
-                            [
-                                "docker",
-                                "compose",
-                                "exec",
-                                "-T",
-                                "mongodb",
-                                "mongorestore",
-                                "--archive",
-                                "--drop",
-                            ],
-                            input=f.read(),
-                            capture_output=True,
-                            check=False,
-                        )
-
-                if result.returncode == 0:
-                    progress.update(
-                        task, description="[green]✓ MongoDB restored[/green]"
-                    )
-                else:
-                    progress.update(
-                        task, description="[yellow]⚠ MongoDB restore failed[/yellow]"
-                    )
-            except Exception as e:
-                progress.update(
-                    task, description=f"[red]✗ MongoDB restore error: {e}[/red]"
-                )
-
-        # Restore Forgejo
-        forgejo_backup = (
-            backup_dir / "forgejo_data.tar.gz.gpg"
-            if is_encrypted
-            else backup_dir / "forgejo_data.tar.gz"
-        )
-        if forgejo_backup.exists():
-            task = progress.add_task("Restoring Forgejo...", total=None)
-            try:
-                import subprocess  # Explicit import to prevent UnboundLocalError
-
-                if is_encrypted:
-                    # Decrypt to temporary file
-                    import tempfile
-
-                    with tempfile.NamedTemporaryFile(
-                        suffix=".tar.gz", delete=False
-                    ) as temp_file:
-                        temp_path = Path(temp_file.name)
-
-                    if decrypt_file_gpg(forgejo_backup, passphrase, temp_path):
-                        with open(temp_path, "rb") as f:
-                            result = subprocess.run(
-                                [
-                                    "docker",
-                                    "compose",
-                                    "exec",
-                                    "-T",
-                                    "forgejo",
-                                    "sh",
-                                    "-c",
-                                    "rm -rf /data/* && tar xzf - -C /",
-                                ],
-                                input=f.read(),
-                                capture_output=True,
-                                check=False,
-                            )
-                        temp_path.unlink()  # Clean up temp file
-                    else:
-                        progress.update(
-                            task, description="[red]✗ Forgejo decryption failed[/red]"
-                        )
-                        result = subprocess.CompletedProcess([], 1)
-                else:
-                    with open(forgejo_backup, "rb") as f:
-                        result = subprocess.run(
-                            [
-                                "docker",
-                                "compose",
-                                "exec",
-                                "-T",
-                                "forgejo",
-                                "sh",
-                                "-c",
-                                "rm -rf /data/* && tar xzf - -C /",
-                            ],
-                            input=f.read(),
-                            capture_output=True,
-                            check=False,
-                        )
-
-                if result.returncode == 0:
-                    progress.update(
-                        task, description="[green]✓ Forgejo restored[/green]"
-                    )
-                else:
-                    progress.update(
-                        task, description="[yellow]⚠ Forgejo restore failed[/yellow]"
-                    )
-            except Exception as e:
-                progress.update(
-                    task, description=f"[red]✗ Forgejo restore error: {e}[/red]"
-                )
-
-        # Restore .env file
-        env_backup = (
-            backup_dir / ".env.backup.gpg"
-            if is_encrypted
-            else backup_dir / ".env.backup"
-        )
-        if env_backup.exists():
-            task = progress.add_task("Restoring .env file...", total=None)
-            try:
-                if is_encrypted:
-                    # Decrypt directly to .env file
-                    if decrypt_file_gpg(env_backup, passphrase, ENV_FILE):
-                        progress.update(
-                            task, description="[green]✓ .env file restored[/green]"
-                        )
-                    else:
-                        progress.update(
-                            task, description="[red]✗ .env decryption failed[/red]"
-                        )
-                else:
-                    import shutil
-
-                    shutil.copy(env_backup, ENV_FILE)
-                    progress.update(
-                        task, description="[green]✓ .env file restored[/green]"
-                    )
-            except Exception as e:
-                progress.update(
-                    task, description=f"[red]✗ .env restore error: {e}[/red]"
-                )
-
-    console.print(f"\n[green]✓ Restore completed from:[/green] {backup_dir}")
+        sys.exit(1)
     console.print(
-        "[yellow]⚠  Restart services to apply changes:[/yellow] ./devstack restart\n"
+        "\n[yellow]⚠  Restart services to apply changes:[/yellow] ./devstack restart"
+    )
+    console.print(
+        f"[green]✓ Restore completed from:[/green] {backup_dir}", soft_wrap=True
     )
 
 
@@ -2436,6 +2301,8 @@ def verify(backup_name, verify_all):  # noqa: C901 -- known complex; split it be
       - All files listed in manifest exist on disk
       - SHA256 checksums match for all files
       - Manifest contains required fields
+      - PostgreSQL, MySQL, MongoDB and Forgejo are all in the backup, unless
+        they were not installed or left out with --skip
 
     \b
     ARGUMENTS:
@@ -2461,7 +2328,7 @@ def verify(backup_name, verify_all):  # noqa: C901 -- known complex; split it be
     \b
     EXIT CODES:
       0 - Verification passed
-      1 - Verification failed (corrupted backup)
+      1 - Verification failed (corrupted or incomplete backup)
     """
     backups_dir = SCRIPT_DIR / "backups"
 
@@ -2573,7 +2440,7 @@ def verify(backup_name, verify_all):  # noqa: C901 -- known complex; split it be
         if report["errors"]:
             console.print("\n[red]Errors:[/red]")
             for error in report["errors"]:
-                console.print(f"  [red]•[/red] {error}")
+                console.print(f"  [red]•[/red] {escape(error)}", soft_wrap=True)
 
         # Summary
         console.print(f"\n[cyan]Duration:[/cyan] {duration:.2f} seconds")
@@ -2583,7 +2450,7 @@ def verify(backup_name, verify_all):  # noqa: C901 -- known complex; split it be
             sys.exit(0)
         else:
             console.print(
-                f"\n[red]✗ Backup verification FAILED ({report['files_failed']} errors)[/red]"
+                f"\n[red]✗ Backup verification FAILED ({len(report['errors'])} errors)[/red]"
             )
             console.print("\n[yellow]Recommendations:[/yellow]")
             console.print("  • Restore from an earlier backup")
@@ -2594,7 +2461,8 @@ def verify(backup_name, verify_all):  # noqa: C901 -- known complex; split it be
     if verify_all:
         console.print("\n[cyan]═══ Verifying All Backups ═══[/cyan]\n")
 
-        backups = sorted([d for d in backups_dir.iterdir() if d.is_dir()])
+        # vault-backup.sh keeps its backups here too, as vault-YYYYMMDD_HHMMSS
+        backups = sorted(d for d in backups_dir.glob("[0-9]*") if d.is_dir())
 
         if not backups:
             console.print("[yellow]No backups found[/yellow]\n")
@@ -2613,7 +2481,9 @@ def verify(backup_name, verify_all):  # noqa: C901 -- known complex; split it be
                 console.print(f"[green]PASS[/green] ({report['files_verified']} files)")
                 total_verified += 1
             else:
-                console.print(f"[red]FAIL[/red] ({report['files_failed']} errors)")
+                console.print(f"[red]FAIL[/red] ({len(report['errors'])} errors)")
+                for error in report["errors"]:
+                    console.print(f"  [red]•[/red] {escape(error)}", soft_wrap=True)
                 total_failed += 1
 
         console.print("\n[cyan]Summary:[/cyan]")

@@ -477,6 +477,27 @@ jobs:
 
           echo "✓ All standard profile services are defined"
 
+  backup-roundtrip:
+    name: Backup and Restore
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install the dependencies of the devstack command
+        run: pip install -r scripts/requirements.txt
+
+      # Backs up PostgreSQL, MySQL, MongoDB and Forgejo, and restores them into
+      # empty services with new passwords.
+      - name: Test devstack backup and restore
+        run: bash tests/test-backup-roundtrip.sh
+
   test-summary:
     name: Test Summary
     runs-on: ubuntu-latest
@@ -489,6 +510,7 @@ jobs:
       - test-python
       - unit-tests
       - integration-test
+      - backup-roundtrip
     if: always()
 
     steps:
@@ -528,6 +550,11 @@ jobs:
 
           if [ "${{ needs.integration-test.result }}" != "success" ]; then
             echo "❌ Integration tests failed"
+            failed=1
+          fi
+
+          if [ "${{ needs.backup-roundtrip.result }}" != "success" ]; then
+            echo "❌ Backup and restore test failed"
             failed=1
           fi
 

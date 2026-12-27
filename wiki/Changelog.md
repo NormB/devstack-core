@@ -105,6 +105,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`./devstack backup` left out PostgreSQL and MySQL, and reported success**
+  - It logged in as `devuser`, an account that `vault-bootstrap` never creates. PostgreSQL, with Forgejo's users, issues and pull requests, and MySQL were missing from every backup of a standard installation; only a warning said so. Backups now use the accounts from Vault
+  - **Check your backups:** `./devstack verify --all` now fails for a backup in which a service is missing, and names it. Make a new backup after updating; a missing database cannot be recovered from an old one
+  - A backup in which an installed service is missing, or not encrypted with `--encrypt`, now ends with `BACKUP INCOMPLETE`, the names, and exit code 1. `--skip SERVICE` leaves a service out on purpose
+  - `./devstack restore` could not restore MySQL (wrong password) or MongoDB (no login), and reported success. It now restores all four services, also after `./devstack reset` with its new passwords, refuses a damaged backup, and exits with 1 if a part fails
+  - Forgejo is paused while its files are backed up, and stopped while they are restored
+  - `backup` and `restore` only need Docker to be reachable, no longer Colima
+
 - **PostgreSQL metrics from Vector, and its MongoDB login**
   - Since the update from Vector 0.50 to 0.58, Vector sent `${POSTGRES_USER}`, `${MONGO_USER}` and the other variables in `configs/vector/vector.yaml` to the databases as they are, and both rejected the login. The credentials now go from Vault to Vector's secrets backend as files in a tmpfs
   - `configs/postgres/01-pg18-compatibility.sql` was described here for PostgreSQL 18 but never committed; without it Vector reads no PostgreSQL metrics. New database volumes get it on their first start. For an existing volume, run once: `docker exec dev-postgres psql -U dev_admin -d dev_database -f /docker-entrypoint-initdb.d/01-pg18-compatibility.sql`

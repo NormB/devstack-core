@@ -535,7 +535,7 @@ Connection String:
 
 ### backup
 
-Backup all service data to timestamped directory.
+Backup all service data to `./backups/YYYYMMDD_HHMMSS/`.
 
 ```bash
 ./devstack backup [OPTIONS]
@@ -544,8 +544,10 @@ Backup all service data to timestamped directory.
 **Options:**
 | Option | Description | Default |
 |--------|-------------|---------|
-| `--output` | Custom output directory | `./backups/YYYYMMDD_HHMMSS` |
 | `--encrypt` | Encrypt backup with GPG | false |
+| `--skip SERVICE` | Leave out `postgres`, `mysql`, `mongodb` or `forgejo`; can be repeated | none |
+| `--incremental` | Record the latest full backup as the base; every service is still backed up in full | false |
+| `--full` | Overrides `--incremental` | false |
 
 **Examples:**
 
@@ -553,21 +555,24 @@ Backup all service data to timestamped directory.
 # Create backup with timestamp
 ./devstack backup
 
-# Backup to specific directory
-./devstack backup --output ./my-backup
-
 # Create encrypted backup
 ./devstack backup --encrypt
+
+# Without MySQL, for example because it is stopped
+./devstack backup --skip mysql
 ```
 
 **What gets backed up:**
 
-- PostgreSQL: Full database dump
-- MySQL: Full database dump
-- MongoDB: Archive dump
-- Redis: RDB snapshot
-- Forgejo: Git repositories
-- Configuration files
+- **PostgreSQL:** All databases and roles, including Forgejo's database (users, issues, pull requests)
+- **MySQL:** All databases and accounts
+- **MongoDB:** All databases and users
+- **Forgejo:** Repositories, uploads and configuration; Forgejo is paused while they are read
+- **.env:** Configuration file
+
+Redis, RabbitMQ and Vault are not in the backup. Back up Vault with `scripts/vault-backup.sh`.
+
+**Exit codes:** 0 if the backup is complete. 1 if a service that is installed could not be backed up, does not run, or could not be encrypted; the last line then starts with `BACKUP INCOMPLETE` and names it. A service that was never started, such as MySQL in the `minimal` profile, is not an error.
 
 ---
 
@@ -589,6 +594,10 @@ Restore service data from backup.
 ./devstack restore 20250113_143022
 ```
 
+The services must be running. Databases in the backup replace the ones of the same name; what was created after the backup can remain. The accounts from Vault keep the passwords that are in Vault now, so a backup also restores after `./devstack reset`.
+
+**Exit codes:** 0 if everything in the backup was restored. 1 if a part was not restored; the last line names it. A damaged backup is refused before anything changes.
+
 **List output:**
 
 ```
@@ -606,11 +615,16 @@ Restore service data from backup.
 
 ### verify
 
-Verify backup integrity using checksums.
+Verify that a backup is undamaged and that PostgreSQL, MySQL, MongoDB and Forgejo are all in it.
 
 ```bash
 ./devstack verify BACKUP_ID
+
+# All backups
+./devstack verify --all
 ```
+
+A service that is missing is listed as `NOT IN BACKUP`, and the exit code is 1, unless the service was not installed or was left out with `--skip`.
 
 **Example:**
 
@@ -623,13 +637,20 @@ Verify backup integrity using checksums.
 ```
 ═══ Backup Verification ═══
 
-Backup: 20250113_143022
-Status: Valid
+Backup ID: 20250113_143022
+Backup Type: full
+Encrypted: No
+Timestamp: 2025-01-13T14:30:22.123456
 
-Files:
-  ✓ postgres_all.sql (sha256 verified)
-  ✓ mysql_all.sql (sha256 verified)
-  ✓ mongodb_dump.archive (sha256 verified)
+Files Verified: 5/5
+
+✓ postgres_all.sql (512.4 KB)
+✓ mysql_all.sql (3891.0 KB)
+✓ mongodb_dump.archive (12.7 KB)
+✓ forgejo_data.tar.gz (846.2 KB)
+✓ .env.backup (9.1 KB)
+
+✓ Backup verification PASSED
 ```
 
 ---
