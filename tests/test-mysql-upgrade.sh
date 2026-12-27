@@ -5,7 +5,9 @@
 # Fills a MySQL 8.0 and upgrades it, with docker-compose.yml, init-approle.sh
 # and a Vault in development mode, and checks that
 #
-#   1. 8.4 refuses to start on the data of 8.0, and leaves it as it is
+#   1. 8.4 refuses to start on the data of 8.0, and leaves it as it is; the
+#      permission to upgrade is used up by 8.0, but not by a start that fails
+#      before MySQL runs
 #   2. the script refuses to work on the MySQL of another checkout, to upgrade
 #      when accounts could not log in to 8.4 or MySQL is not in the backup, and
 #      to go back to an interrupted copy
@@ -243,6 +245,27 @@ start_new
 wait_for_log "upgrade-mysql.sh upgrade" || failed "8.4 refuses the data of 8.0"
 start_old
 expect_state "8.4 refuses the data of 8.0 and leaves it as it is"
+
+# upgrade-mysql.sh was killed before 8.4 started, and the owner stays on 8.0
+docker exec dev-mysql touch /var/lib/mysql/.devstack-upgrade
+for _ in 1 2; do
+  docker restart -t 60 dev-mysql > /dev/null
+  wait_for_version 8.0
+done
+expect_state "8.0 uses up the permission to upgrade, and starts again"
+
+docker exec dev-mysql touch /var/lib/mysql/.devstack-upgrade
+docker stop -t 60 dev-mysql > /dev/null
+if docker compose run --rm -T --no-deps -e VAULT_APPROLE_DIR=/none mysql > "$WORK/out" 2>&1; then
+  failed "8.4 does not start without its Vault login"
+fi
+cat "$WORK/out"
+grep -q "/none" "$WORK/out" || failed "8.4 gets as far as its Vault login"
+docker run --rm --entrypoint test -v "$VOLUME:/data:ro" \
+  "$(docker inspect -f '{{.Config.Image}}' dev-mysql)" -e /data/.devstack-upgrade ||
+  failed "a start that fails before MySQL runs keeps the permission to upgrade"
+start_old
+expect_state "a start that fails before MySQL runs keeps the permission to upgrade"
 
 # 2.
 if COMPOSE_PROJECT_NAME=other upgrade upgrade --yes || ! refused "but this directory uses"; then

@@ -120,10 +120,12 @@ EOF
   log_success "TLS dual-mode configuration prepared (accepts both SSL and non-SSL connections)"
 }
 
+is_mysql_8_0() { [[ "$(mysqld --version)" == *"Ver 8.0."* ]]; }
+
 #######################################
 # Refuse data of MySQL 8.0, which a newer server changes for good, unless
 # scripts/upgrade-mysql.sh or devstack restore asked for the upgrade by leaving
-# .devstack-upgrade in the data directory. That file counts for one start.
+# .devstack-upgrade in the data directory.
 # Sets: UPGRADE_OPTION
 #######################################
 check_data_version() {
@@ -131,9 +133,7 @@ check_data_version() {
   UPGRADE_OPTION=()
 
   if [ -e "$data/.devstack-upgrade" ]; then
-    mv "$data/.devstack-upgrade" "$data/.devstack-upgrading"
     UPGRADE_OPTION=(--upgrade=FORCE)
-    log_info "Upgrading the data..."
   elif [ ! -d "$data/mysql" ]; then
     log_info "No data yet, MySQL will create it"
   # MySQL writes this file since 8.4, when it creates data or is about to
@@ -142,8 +142,26 @@ check_data_version() {
     rm -f "$data/.devstack-upgrading"
   elif [ -e "$data/.devstack-upgrading" ]; then
     log_error "The upgrade of this data to MySQL 8.4 did not finish. Go back with: bash scripts/upgrade-mysql.sh rollback"
-  elif [[ "$(mysqld --version)" != *"Ver 8.0."* ]]; then
+  elif ! is_mysql_8_0; then
     log_error "This data is not from MySQL 8.4, most likely from 8.0. It was left as it is. Upgrade it with: bash scripts/upgrade-mysql.sh upgrade (after an interrupted first start: docs/UPGRADE_GUIDE.md)"
+  fi
+}
+
+#######################################
+# Use up .devstack-upgrade, which counts for one start. Called just before MySQL
+# starts, because a start that fails earlier has not changed the data. 8.0 does
+# not begin an upgrade to 8.4, so it leaves no sign of one.
+#######################################
+use_up_upgrade_marker() {
+  local data=/var/lib/mysql
+  if [ ! -e "$data/.devstack-upgrade" ]; then
+    return 0
+  fi
+  if is_mysql_8_0; then
+    rm "$data/.devstack-upgrade"
+  else
+    mv "$data/.devstack-upgrade" "$data/.devstack-upgrading"
+    log_info "MySQL upgrades the data now"
   fi
 }
 
@@ -165,6 +183,8 @@ main() {
   log_info ""
   log_success "Initialization complete, starting MySQL..."
   log_info ""
+
+  use_up_upgrade_marker
 
   # Start MySQL with the original docker-entrypoint
   exec docker-entrypoint.sh "$@" "${UPGRADE_OPTION[@]}"
