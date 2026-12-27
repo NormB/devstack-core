@@ -51,7 +51,7 @@ Before disaster strikes, ensure you have:
 
 - [ ] **Vault keys backed up** - `~/.config/vault/keys.json`
 - [ ] **Vault root token backed up** - `~/.config/vault/root-token`
-- [ ] **Database backups** - Run `./devstack.sh backup` regularly
+- [ ] **Database backups** - Run `./devstack backup` regularly, and `./devstack verify --all`
 - [ ] **Configuration files** - `.env`, `docker-compose.yml`
 - [ ] **Service configs** - All files in `configs/*/`
 - [ ] **Certificates** - `~/.config/vault/certs/` and `~/.config/vault/ca/`
@@ -68,7 +68,7 @@ mkdir -p $BACKUP_DIR
 cp -r ~/.config/vault $BACKUP_DIR/
 
 # Databases
-./devstack.sh backup
+./devstack backup
 cp -r backups/ $BACKUP_DIR/
 
 # Configuration
@@ -208,57 +208,24 @@ vault kv get secret/postgres
 
 #### 7. Restore Database Data (10 minutes)
 
-**PostgreSQL:**
+Start the services first; the restore needs them running.
 
 ```bash
-# Check if database is empty
-docker exec postgres psql -U dev_admin -d dev_database -c "\dt"
+./devstack start --profile standard
 
-# Restore from backup
-docker exec -i postgres psql -U dev_admin -d dev_database < \
-  ~/devstack-core-backup-latest/backups/postgres_backup_*.sql
+# Copy the database backups back and pick the newest
+cp -r ~/devstack-core-backup-latest/backups .
+./devstack restore
 
-# Verify restoration
-docker exec postgres psql -U dev_admin -d dev_database -c "\dt"
-docker exec postgres psql -U dev_admin -d dev_database -c "SELECT COUNT(*) FROM users;"
+# Check that the backup is undamaged and complete
+./devstack verify 20250118_143022
+
+# Restore PostgreSQL, MySQL, MongoDB, Forgejo and .env
+./devstack restore 20250118_143022
+./devstack restart
 ```
 
-**MySQL:**
-
-```bash
-# Get MySQL password from Vault
-MYSQL_PASS=$(vault kv get -field=password secret/mysql)
-
-# Restore from backup
-docker exec -i mysql mysql -u dev_admin -p$MYSQL_PASS dev_database < \
-  ~/devstack-core-backup-latest/backups/mysql_backup_*.sql
-
-# Verify
-docker exec mysql mysql -u dev_admin -p$MYSQL_PASS dev_database -e "SHOW TABLES;"
-```
-
-**MongoDB:**
-
-```bash
-# Get MongoDB password
-MONGO_PASS=$(vault kv get -field=password secret/mongodb)
-
-# Copy backup into container
-docker cp ~/devstack-core-backup-latest/backups/mongodb \
-  mongodb:/tmp/mongodb_restore
-
-# Restore
-docker exec mongodb mongorestore \
-  --host localhost --port 27017 \
-  --username dev_admin --password $MONGO_PASS \
-  --authenticationDatabase admin \
-  /tmp/mongodb_restore
-
-# Verify
-docker exec mongodb mongosh \
-  "mongodb://dev_admin:$MONGO_PASS@localhost:27017/dev_database" \
-  --eval "db.getCollectionNames()"
-```
+The restore ends with `Restore completed`, or with `RESTORE INCOMPLETE` and what is missing.
 
 #### 8. Verify All Services (5 minutes)
 
@@ -640,7 +607,7 @@ cp -r ~/.config/vault $BACKUP_DIR/
 # 2. Databases
 echo "Backing up databases..."
 cd ~/devstack-core
-./devstack.sh backup
+./devstack backup
 cp -r backups/ $BACKUP_DIR/
 
 # 3. Configuration
@@ -683,7 +650,7 @@ crontab -e
 
 ```bash
 # Quick backup before making changes
-./devstack.sh backup
+./devstack backup
 
 # Full backup including configs
 ./scripts/automated-backup.sh
@@ -697,7 +664,7 @@ crontab -e
 
 ```bash
 # 1. Create test backup
-./devstack.sh backup
+./devstack backup
 cp -r ~/.config/vault ~/vault-test-backup
 
 # 2. Stop environment

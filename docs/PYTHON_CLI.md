@@ -769,11 +769,13 @@ Backup all service data to timestamped directory.
 
 **What it backs up:**
 
-- **PostgreSQL:** Complete pg_dumpall of all databases
-- **MySQL:** Complete mysqldump of all databases
-- **MongoDB:** Binary mongodump archive
-- **Forgejo:** Tarball of /data directory (repos + config)
+- **PostgreSQL:** All databases and roles, including Forgejo's database (users, issues, pull requests)
+- **MySQL:** All databases and accounts
+- **MongoDB:** All databases and users
+- **Forgejo:** Repositories, uploads and configuration; Forgejo is paused while they are read
 - **.env:** Configuration file
+
+Redis, RabbitMQ and Vault are not in the backup. Back up Vault with `scripts/vault-backup.sh`.
 
 **Backup location:**
 
@@ -782,9 +784,9 @@ Backup all service data to timestamped directory.
 
 **Output:**
 
-- Progress indicators for each service
+- One line for each service
 - Final backup size
-- Backup directory path
+- Last line: `Backup completed`, or `BACKUP INCOMPLETE` with the services that are missing and exit code 1
 
 **⚠️ Important:** Always backup before:
 
@@ -827,12 +829,13 @@ This command OVERWRITES:
 1. Lists available backups (if no backup specified)
 2. Validates backup directory exists
 3. Prompts for confirmation
-4. Restores PostgreSQL databases
-5. Restores MySQL databases (with Vault password)
-6. Restores MongoDB databases
-7. Restores Forgejo data
-8. Restores .env configuration
-9. Recommends restarting services
+4. Stops Forgejo
+5. Restores PostgreSQL, MySQL, MongoDB and Forgejo's data; the accounts from Vault keep the passwords that are in Vault now
+6. Starts Forgejo
+7. Restores .env configuration
+8. Recommends restarting services
+
+It refuses a damaged backup before anything changes, and exits with 1 if a part was not restored.
 
 **After restore:**
 
