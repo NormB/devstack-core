@@ -146,8 +146,6 @@ check_data_version() {
 ################################################################################
 
 main() {
-  check_data_version
-
   # Run common Vault initialization
   vault_init_common
 
