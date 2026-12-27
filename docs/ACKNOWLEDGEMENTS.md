@@ -85,7 +85,7 @@ This project is made possible by the excellent open-source software and tools cr
 ### MySQL
 
 **Project**: MySQL Community Server
-**Version**: 8.0.46
+**Version**: 8.4.13.1
 **Website**: <https://www.mysql.com/>
 **License**: GPL-2.0
 **Purpose**: Relational database for legacy application support

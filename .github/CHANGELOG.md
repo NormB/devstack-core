@@ -73,6 +73,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **MySQL 8.0.46 → 8.4.13.1 (LTS); an existing installation needs one manual step**
+  - MySQL 8.0 gets no more security fixes. MySQL 8.4 refuses to start on a data volume from 8.0 and leaves it unchanged. Upgrade it with `bash scripts/upgrade-mysql.sh upgrade`: it makes a complete backup first, and keeps a copy of the volume for `bash scripts/upgrade-mysql.sh rollback`
+  - Accounts that you created with `mysql_native_password` cannot log in to 8.4; the script lists them and stops
+  - `./devstack restore` also loads a backup of 8.0 into 8.4
+  - Steps, and how to stay on 8.0 for now: `docs/UPGRADE_GUIDE.md`
+
 - **Grafana 12.4.16 → 13.4.1**
   - On its first start Grafana 13 moves folders and dashboards to a new storage format in `grafana_data`; to return to version 12, restore a copy of that volume made before the upgrade
   - The provisioned datasources and dashboards need no change

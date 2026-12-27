@@ -221,7 +221,7 @@ services:
 
   mysql:
     profiles: ["standard", "full"]
-    image: mysql:8.0
+    image: mysql:8.4.13.1
 
   mongodb:
     profiles: ["standard", "full"]

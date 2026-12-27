@@ -1,0 +1,8 @@
+# Keeps MySQL on 8.0: for scripts/upgrade-mysql.sh, and to stay on 8.0 after a
+# rollback, with this line in .env:
+#   COMPOSE_FILE=docker-compose.yml:configs/mysql/compose-8.0.yml
+#
+# 8.0.46 is the last image of 8.0; it gets no more security fixes.
+services:
+  mysql:
+    image: mysql:8.0.46

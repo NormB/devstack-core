@@ -133,7 +133,7 @@ Database connectivity examples demonstrating connection pooling and query execut
 | Endpoint | Method | Description | Database | Driver |
 |----------|--------|-------------|----------|--------|
 | `/examples/database/postgres/query` | GET | Execute PostgreSQL test query | PostgreSQL 16.6 | asyncpg (Python), pgx (Go), pg (Node.js/Rust) |
-| `/examples/database/mysql/query` | GET | Execute MySQL test query | MySQL 8.0 | aiomysql (Python), mysql (Go), mysql2 (Node.js), mysql_async (Rust) |
+| `/examples/database/mysql/query` | GET | Execute MySQL test query | MySQL 8.4 | aiomysql (Python), mysql (Go), mysql2 (Node.js), mysql_async (Rust) |
 | `/examples/database/mongodb/query` | GET | Execute MongoDB test operation | MongoDB 7.0 | motor (Python), mongo-driver (Go), mongodb (Node.js/Rust) |
 
 **Implementation Notes:**

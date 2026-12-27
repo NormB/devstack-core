@@ -490,64 +490,59 @@ docker exec -i dev-postgres psql -U dev_admin < backup-pg16.sql
 
 ### MySQL Upgrades
 
-#### MySQL 8.0.38 → MySQL 8.0.40
+#### MySQL 8.0 → MySQL 8.4
+
+MySQL 8.0 gets no more updates; 8.0.46 is its last image. 8.4 is the next series with long-term support.
 
 **Changes:**
 
-- Security updates
-- Bug fixes
-- Minor performance improvements
+- `mysql_native_password` is off. Accounts that still use it cannot log in. The accounts from Vault use `caching_sha2_password` already, so this only concerns accounts you created yourself
+- `mysqlpump`, `mysql_upgrade` and `SHOW MASTER STATUS` are gone. The server upgrades its tables itself, and `SHOW BINARY LOG STATUS` replaces the last one
+- A foreign key must refer to a primary or unique key
+- 8.4 changes the data for good: 8.0 cannot read it afterwards
+
+A `mysql_data` volume from 8.0 is therefore never upgraded by accident. MySQL 8.4 refuses to start on it, changes nothing, and names the script below in `./devstack logs mysql`. A new installation needs no upgrade.
 
 **Upgrade Procedure:**
 
-1. **Backup MySQL Data**
+1. **Update the repository while the services run**, and do not restart them yet
 
    ```bash
-   docker exec dev-mysql mysqldump -u root -p$(./devstack vault-show-password mysql) \
-     --all-databases > backup-mysql-8.0.38.sql
+   ./devstack status
+   git pull
    ```
 
-2. **Stop MySQL**
+2. **Look for problems** (starts MySQL 8.0 on your data, changes nothing)
 
    ```bash
-   docker compose stop mysql
+   bash scripts/upgrade-mysql.sh check
    ```
 
-3. **Update Image**
-
-   ```yaml
-   mysql:
-     image: mysql:8.0.40  # Was: mysql:8.0.38
-   ```
-
-4. **Start MySQL**
+3. **Upgrade**
 
    ```bash
-   docker compose up -d mysql
+   bash scripts/upgrade-mysql.sh upgrade
    ```
 
-5. **Run mysql_upgrade** (automatic in 8.0+)
+   The script makes a backup with `./devstack backup` and refuses to go on unless `./devstack verify` calls it complete and MySQL is in it. It then stops MySQL, copies the volume to `<project>_mysql_data_8_0`, and starts 8.4. The copy needs as much free disk space as the data. To leave out a service that does not run, add for example `--skip mongodb`.
 
-   ```bash
-   docker exec dev-mysql mysql_upgrade -u root -p$(./devstack vault-show-password mysql)
-   ```
+4. **Restart everything**, for example with `./devstack start --profile standard`
 
-6. **Verify Version**
-
-   ```bash
-   docker exec dev-mysql mysql -u root -p$(./devstack vault-show-password mysql) \
-     -e "SELECT VERSION();"
-   ```
+5. **Delete the copy** when you are sure that you do not want to go back. The script prints the command.
 
 **Rollback:**
 
 ```bash
-docker compose down mysql
-docker volume rm devstack-core_mysql_data
-# Update to old version, restart, restore backup
+bash scripts/upgrade-mysql.sh rollback
 ```
 
-**Time Estimate:** 5-10 minutes
+This puts the copy back and starts MySQL 8.0. Everything written to MySQL since the upgrade is lost. To stay on 8.0, add this line to `.env`, and remove it before you try the upgrade again:
+
+```bash
+COMPOSE_FILE=docker-compose.yml:configs/mysql/compose-8.0.yml
+```
+
+**Instead of the script:** `./devstack restore` also loads a backup of 8.0 into a new, empty 8.4, and upgrades the system tables in it. A backup of 8.4 cannot be restored into 8.0.
 
 ---
 

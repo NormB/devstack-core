@@ -1,0 +1,267 @@
+#!/bin/bash
+################################################################################
+# Upgrade the MySQL data volume from 8.0 to 8.4, or go back
+################################################################################
+# MySQL 8.4 changes the data of 8.0 for good, so configs/mysql/scripts/
+# init-approle.sh does not start 8.4 on such a volume. This script does it:
+#
+#   check     Starts MySQL 8.0 if needed and lists what would break in 8.4.
+#             Changes nothing.
+#   upgrade   Runs the check, makes a backup with ./devstack backup, stops
+#             MySQL, copies its volume, and starts 8.4 on the original. Refuses
+#             if ./devstack verify does not call the backup complete.
+#   rollback  Puts the copy back and starts MySQL 8.0. Everything written to
+#             MySQL since the upgrade is lost.
+#
+# Usage: bash scripts/upgrade-mysql.sh check
+#        bash scripts/upgrade-mysql.sh upgrade [--yes] [options of devstack backup]
+#        bash scripts/upgrade-mysql.sh rollback [--yes]
+#
+# Needs Docker, jq, and a running, unsealed Vault.
+#
+# Exit Codes:
+#   0 - Done, or nothing to do
+#   1 - Refused or failed; the message says what to do
+################################################################################
+
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+# The compose file that puts the mysql service back on 8.0
+OLD_COMPOSE=configs/mysql/compose-8.0.yml
+
+info() { echo "[INFO] $1"; }
+
+die() {
+  echo "[ERROR] $1" >&2
+  exit 1
+}
+
+confirm() {
+  local answer
+  if [ "$assume_yes" = false ]; then
+    read -r -p "$1 [y/N]: " answer
+    [[ "$answer" =~ ^[Yy]$ ]] || die "Cancelled. Nothing was changed."
+  fi
+}
+
+# The compose files in use: from the environment, or .env as compose reads it
+base_compose_files() {
+  local files="${COMPOSE_FILE:-}"
+  if [ -z "$files" ] && [ -f .env ]; then
+    files=$(sed -n 's/^COMPOSE_FILE=//p' .env | tail -n 1)
+  fi
+  files="${files:-docker-compose.yml}"
+  echo "${files//:$OLD_COMPOSE/}"
+}
+
+compose_new() { COMPOSE_FILE="$base_files" docker compose --profile standard "$@"; }
+compose_old() { COMPOSE_FILE="$base_files:$OLD_COMPOSE" docker compose --profile standard "$@"; }
+
+# Runs a shell script in a container that has only the given volumes
+with_volumes() {
+  local script=$1
+  shift
+  docker run --rm --network none --entrypoint sh "$@" "$new_image" -c "$script"
+}
+
+mysql_root() { MYSQL_PWD="$root_password" docker exec -e MYSQL_PWD dev-mysql mysql -u root -N -B -e "$1"; }
+
+# Waits until dev-mysql answers with a version that starts with $1
+wait_for_mysql() {
+  local state version restarts
+  restarts=$(docker inspect -f '{{.RestartCount}}' dev-mysql) || return 1
+  for _ in $(seq 900); do
+    version=$(mysql_root "SELECT VERSION()" 2> /dev/null) || version=""
+    [[ "$version" != "$1".* ]] || return 0
+    state=$(docker inspect -f '{{.State.Status}} {{.RestartCount}}' dev-mysql 2> /dev/null) || state=""
+    [ "$state" = "running $restarts" ] || break
+    sleep 2
+  done
+  docker logs --tail 30 dev-mysql >&2 || true
+  return 1
+}
+
+# Everything a user created, by name
+inventory() {
+  mysql_root "
+    SELECT 'table', table_schema, table_name, table_type FROM information_schema.tables
+      WHERE table_schema NOT IN ('mysql', 'sys', 'information_schema', 'performance_schema')
+    UNION ALL SELECT 'routine', routine_schema, routine_name, routine_type FROM information_schema.routines
+      WHERE routine_schema <> 'sys'
+    UNION ALL SELECT 'trigger', trigger_schema, trigger_name, '' FROM information_schema.triggers
+      WHERE trigger_schema <> 'sys'
+    UNION ALL SELECT 'event', event_schema, event_name, '' FROM information_schema.events
+    UNION ALL SELECT 'account', user, host, '' FROM mysql.user
+    ORDER BY 1, 2, 3, 4"
+}
+
+start_old() {
+  if mysql_root "SELECT VERSION()" 2> /dev/null | grep -q '^8\.0\.'; then
+    return 0
+  fi
+  info "Starting $old_image on the existing data..."
+  compose_old up -d --no-deps mysql
+  wait_for_mysql 8.0 || die "MySQL 8.0 does not start."
+}
+
+check() {
+  local report natives
+  start_old
+
+  natives=$(mysql_root "SELECT CONCAT('  ', QUOTE(user), '@', QUOTE(host)) FROM mysql.user
+    WHERE plugin = 'mysql_native_password' ORDER BY 1")
+  if [ -n "$natives" ]; then
+    echo "$natives" >&2
+    die "These accounts cannot log in to 8.4, which turns mysql_native_password off. For each one:
+  ALTER USER 'name'@'host' IDENTIFIED WITH caching_sha2_password BY 'password';"
+  fi
+
+  info "Running MySQL's own upgrade check..."
+  report=$(docker run --rm -i --network container:dev-mysql --entrypoint mysqlsh "$new_image" \
+    --no-wizard --passwords-from-stdin --host=127.0.0.1 --user=root \
+    -- util check-for-server-upgrade --output-format=JSON <<< "$root_password") || true
+  if ! jq -e 'has("errorCount")' <<< "$report" > /dev/null 2>&1; then
+    echo "$report" >&2
+    die "The upgrade check did not run."
+  fi
+  jq -r '.checksPerformed[] | (.detectedProblems // [])[]
+    | "  \(.level): \(.dbObject // "-"): \(.description // "")"' <<< "$report"
+  if [ "$(jq .errorCount <<< "$report")" -ne 0 ]; then
+    die "Fix the lines marked Error first."
+  fi
+  info "Nothing stands in the way of 8.4."
+}
+
+make_backup() {
+  local id
+  ./devstack backup "$@" || die "No complete backup, so no upgrade. MySQL still runs on 8.0.
+  To leave out another service that does not run, add for example: --skip mongodb"
+  # shellcheck disable=SC2010 # the names are dates
+  id=$(ls backups | grep -E '^[0-9]{8}_[0-9]{6}$' | tail -n 1)
+  ./devstack verify "$id" || die "The backup $id is not complete, so no upgrade. MySQL still runs on 8.0."
+  jq -e '.databases.mysql' "backups/$id/manifest.json" > /dev/null ||
+    die "MySQL is not in the backup $id, so no upgrade. MySQL still runs on 8.0."
+}
+
+# Copies volume $1 to volume $2, replacing what is in it, and compares the files
+copy_volume() {
+  with_volumes 'set -e
+    find /to -mindepth 1 -delete
+    cp -a /from/. /to/
+    cd /from
+    find . -type f -exec sha256sum {} + > /tmp/sums
+    cd /to
+    sha256sum --check --quiet /tmp/sums' -v "$1:/from:ro" -v "$2:/to"
+}
+
+upgrade() {
+  local before
+  if [ -f .env ] && grep -q "^COMPOSE_FILE=.*$OLD_COMPOSE" .env; then
+    die "Remove $OLD_COMPOSE from COMPOSE_FILE in .env first; it keeps MySQL on 8.0."
+  fi
+  if docker volume inspect "$copy" > /dev/null 2>&1; then
+    die "The volume $copy from an earlier upgrade still exists. If you no longer need it:
+  docker volume rm $copy"
+  fi
+
+  check
+  confirm "Back up everything, stop MySQL and upgrade it to 8.4?"
+  make_backup "$@"
+  before=$(inventory)
+
+  info "Stopping MySQL 8.0..."
+  mysql_root "SET GLOBAL innodb_fast_shutdown = 0"
+  docker stop -t 600 dev-mysql > /dev/null
+  if [ "$(docker inspect -f '{{.State.ExitCode}}' dev-mysql)" -ne 0 ]; then
+    compose_old up -d --no-deps mysql
+    die "MySQL 8.0 did not stop cleanly. It was started again; nothing was upgraded."
+  fi
+
+  info "Copying its data to the volume $copy..."
+  docker volume create "$copy" > /dev/null
+  if ! copy_volume "$volume" "$copy"; then
+    docker volume rm "$copy" > /dev/null
+    compose_old up -d --no-deps mysql
+    die "The copy failed; is the disk full? MySQL 8.0 was started again; nothing was upgraded."
+  fi
+  # An interrupted copy must never replace the original
+  with_volumes 'touch /data/.copy-complete' -v "$copy:/data"
+
+  info "Starting $new_image; it upgrades the data now..."
+  with_volumes 'touch /data/.devstack-upgrade' -v "$volume:/data"
+  if ! compose_new up -d --no-deps mysql || ! wait_for_mysql 8.4; then
+    die "MySQL 8.4 did not start. Go back with: bash scripts/upgrade-mysql.sh rollback"
+  fi
+  if ! diff <(echo "$before") <(inventory) >&2; then
+    die "The lines above differ after the upgrade. Go back with: bash scripts/upgrade-mysql.sh rollback"
+  fi
+
+  info "MySQL runs on 8.4. When you are sure that you do not want to go back:
+  docker volume rm $copy"
+}
+
+rollback() {
+  docker volume inspect "$copy" > /dev/null 2>&1 ||
+    die "There is no volume $copy, so there is nothing to go back to."
+  with_volumes '[ -e /data/.copy-complete ]' -v "$copy:/data:ro" ||
+    die "The copy in $copy was interrupted, before 8.4 was started. The data is still that of 8.0.
+  docker volume rm $copy"
+  confirm "Go back to MySQL 8.0? Everything written to MySQL since the upgrade is lost."
+
+  docker rm -f dev-mysql > /dev/null 2>&1 || true
+  info "Putting the data of 8.0 back..."
+  copy_volume "$copy" "$volume" || die "Copying failed. The volume $copy is unchanged; run this again."
+  with_volumes 'rm /data/.copy-complete' -v "$volume:/data"
+  compose_old up -d --no-deps mysql
+  wait_for_mysql 8.0 || die "MySQL 8.0 does not start. The volume $copy is unchanged."
+
+  info "MySQL runs on 8.0 again. To keep it there, add this line to .env:
+  COMPOSE_FILE=$base_files:$OLD_COMPOSE
+Without it, the next start uses 8.4, which refuses this data."
+}
+
+command="${1:-}"
+shift || true
+assume_yes=false
+if [ "${1:-}" = "--yes" ]; then
+  assume_yes=true
+  shift
+fi
+case "$command" in
+  check | upgrade | rollback) ;;
+  *)
+    die "Usage: bash scripts/upgrade-mysql.sh check | upgrade [--yes] [options of devstack backup] | rollback [--yes]"
+    ;;
+esac
+
+command -v jq > /dev/null || die "jq is not installed."
+docker info > /dev/null 2>&1 || die "Docker is not reachable. Start with: ./devstack start"
+
+base_files=$(base_compose_files)
+config=$(compose_new config --format json)
+new_image=$(jq -r .services.mysql.image <<< "$config")
+volume=$(jq -r .volumes.mysql_data.name <<< "$config")
+old_image=$(compose_old config --format json | jq -r .services.mysql.image)
+copy="${volume}_8_0"
+
+if ! docker volume inspect "$volume" > /dev/null 2>&1; then
+  info "There is no MySQL data yet. The first start creates it with 8.4."
+  exit 0
+fi
+
+root_password=$(docker exec -e VAULT_ADDR=http://localhost:8200 \
+  -e VAULT_TOKEN="$(cat ~/.config/vault/root-token)" \
+  dev-vault vault kv get -field=root_password secret/mysql) ||
+  die "Cannot read secret/mysql from Vault. Is dev-vault running and unsealed?"
+
+if [ "$command" != rollback ]; then
+  # 8.4 writes this file when it creates or upgrades a data directory.
+  if with_volumes '[ -e /data/mysql_upgrade_history ] || [ ! -d /data/mysql ]' -v "$volume:/data:ro"; then
+    info "The MySQL data is not from 8.0. There is nothing to upgrade."
+    exit 0
+  fi
+fi
+
+"$command" "$@"

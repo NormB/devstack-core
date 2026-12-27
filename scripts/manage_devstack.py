@@ -536,8 +536,49 @@ def dump_mysql(target: BinaryIO) -> None:
     )
 
 
+def mysql_series(text: str) -> Tuple[int, ...]:
+    """Return the first version in a text as (major, minor)."""
+    match = re.search(r"(\d+)\.(\d+)\.\d+", text)
+    if not match:
+        raise PartError("cannot read the MySQL version")
+    return tuple(int(number) for number in match.groups())
+
+
+def upgrade_mysql_tables(root_password: str) -> None:
+    """Restart MySQL so that it upgrades the system tables of an older dump."""
+    # configs/mysql/scripts/init-approle.sh looks for this file
+    marker = "/var/lib/mysql/.devstack-upgrade"
+    if (
+        docker_output("exec", "dev-mysql", "touch", marker) is None
+        or docker_output("restart", "-t", "120", "dev-mysql") is None
+    ):
+        raise PartError("cannot restart dev-mysql to upgrade its system tables")
+    for _ in range(300):
+        time.sleep(2)
+        returncode, _, _ = run_command(
+            ["docker", "exec", "-e", "MYSQL_PWD", "dev-mysql"]
+            + ["mysql", "-u", "root", "-e", "SELECT 1"],
+            check=False,
+            capture=True,
+            env={"MYSQL_PWD": root_password},
+        )
+        if returncode == 0:
+            return
+    raise PartError("MySQL did not start again after the restore")
+
+
 def restore_mysql(source: BinaryIO) -> None:
     """Load a dump of all MySQL databases and accounts."""
+    # The dump replaces the system tables too, so its version matters
+    header = source.read(1024).decode(errors="replace")
+    source.seek(0)
+    dump_series = mysql_series(header.partition("Server version")[2])
+    server_series = mysql_series(
+        docker_output("exec", "dev-mysql", "mysqld", "--version") or ""
+    )
+    if dump_series > server_series:
+        raise PartError("the backup is from a newer MySQL than the one that runs")
+
     root_password = credential("mysql", "root_password")
     user = credential("mysql", "user")
     password = credential("mysql", "password")
@@ -554,6 +595,8 @@ def restore_mysql(source: BinaryIO) -> None:
             f" '{user}'@'%' IDENTIFIED BY '{password}';\n"
         ),
     )
+    if dump_series < server_series:
+        upgrade_mysql_tables(root_password)
 
 
 def mongo_tool(tool: str) -> List[str]:

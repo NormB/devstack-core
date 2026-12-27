@@ -25,12 +25,12 @@ updates:
           - "minor"
           - "patch"
     ignore:
-      # MySQL does not start on a data directory from 8.0 with anything newer
-      # than 8.4, and 8.4 changes that directory for good, so leaving 8.0 is a
-      # planned migration (8.0 to 8.4 first, or dump and restore), not a bump.
-      # 8.0.46 is the last 8.0 image. Lift this when that migration is done.
+      # A newer MySQL series changes the data directory for good, so leaving
+      # 8.4 LTS is a planned migration, not a bump: scripts/upgrade-mysql.sh
+      # and the guard in configs/mysql/scripts/init-approle.sh only know the
+      # step from 8.0 to 8.4.
       - dependency-name: "mysql"
-        versions: [">=8.1"]
+        versions: [">=8.5"]
 
   # Base images of the Dockerfiles this repository builds. Same rule: a
   # `FROM image:${ARG}` is skipped, so the FROM lines carry literal tags.

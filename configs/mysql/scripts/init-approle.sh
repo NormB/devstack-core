@@ -120,11 +120,34 @@ EOF
   log_success "TLS dual-mode configuration prepared (accepts both SSL and non-SSL connections)"
 }
 
+#######################################
+# Refuse data of MySQL 8.0, which a newer server changes for good, unless
+# scripts/upgrade-mysql.sh or devstack restore asked for the upgrade by leaving
+# .devstack-upgrade in the data directory. That file counts for one start.
+# Sets: UPGRADE_OPTION
+#######################################
+check_data_version() {
+  local data=/var/lib/mysql
+  UPGRADE_OPTION=()
+
+  if [ -e "$data/.devstack-upgrade" ]; then
+    rm "$data/.devstack-upgrade"
+    UPGRADE_OPTION=(--upgrade=FORCE)
+    log_info "Upgrading the data..."
+  # MySQL writes this file since 8.4, when it creates or upgrades the data
+  elif [ -d "$data/mysql" ] && [ ! -e "$data/mysql_upgrade_history" ] &&
+    [[ "$(mysqld --version)" != *"Ver 8.0."* ]]; then
+    log_error "This data is from MySQL 8.0. Nothing was changed. Upgrade it with: bash scripts/upgrade-mysql.sh upgrade"
+  fi
+}
+
 ################################################################################
 # Main
 ################################################################################
 
 main() {
+  check_data_version
+
   # Run common Vault initialization
   vault_init_common
 
@@ -138,7 +161,7 @@ main() {
   log_info ""
 
   # Start MySQL with the original docker-entrypoint
-  exec docker-entrypoint.sh "$@"
+  exec docker-entrypoint.sh "$@" "${UPGRADE_OPTION[@]}"
 }
 
 main "$@"
