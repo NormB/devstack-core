@@ -116,6 +116,12 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    allow:
+      # Without this, the weekly run updates only the direct requirements, not
+      # the "// indirect" ones. Security updates do cover those, but only once
+      # GitHub has reviewed an advisory that names the module as go.mod does;
+      # golang.org/x/net 0.61.0 kept four known CVEs without a pull request.
+      - dependency-type: "all"
     groups:
       # Batch low-risk patch/minor bumps into a single PR to cut noise.
       # Majors stay individual: they are the ones worth reading.

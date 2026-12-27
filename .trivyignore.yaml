@@ -50,16 +50,3 @@ vulnerabilities:
       with MySQL Shell in every newest mysql tag, which were built before
       that release; the fix lands when Oracle rebuilds the images.
     expired_at: 2027-01-15
-
-  # Repository (fs) scan. This advisory has no fixed version: it marks the
-  # golang.org/x/crypto/openpgp packages as unmaintained in every release of
-  # the module. The Go reference app does not import them; checked
-  # 2026-10-15 with `go mod why golang.org/x/crypto/openpgp` ("main module
-  # does not need package"). Re-check that on expiry.
-  - id: GO-2026-5932
-    paths:
-      - "reference-apps/golang/go.mod"
-    statement: >-
-      golang.org/x/crypto/openpgp is unmaintained, with no fixed release; the
-      Go reference app does not import any openpgp package.
-    expired_at: 2027-01-15
