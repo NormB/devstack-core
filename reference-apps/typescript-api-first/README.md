@@ -439,7 +439,7 @@ await client.quit();
 
 ### Prerequisites
 
-- Node.js 18+ with TypeScript support
+- Node.js 22.24+ with TypeScript support
 - npm or yarn
 - OpenAPI Generator CLI (for code generation)
 

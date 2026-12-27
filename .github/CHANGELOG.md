@@ -77,6 +77,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - On its first start Grafana 13 moves folders and dashboards to a new storage format in `grafana_data`; to return to version 12, restore a copy of that volume made before the upgrade
   - The provisioned datasources and dashboards need no change
 
+- **The Node.js and TypeScript reference APIs need Node.js 22.24 or newer** (was 18)
+  - Required by mongodb 8 and helmet 9; their Docker images already use Node.js 26
+
 - **The Python clients in `tests/` need Python 3.11 or newer** (was 3.9)
   - The fixed dnspython releases do not support older versions; uv downloads a suitable Python when the system has none
 

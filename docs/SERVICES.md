@@ -47,7 +47,7 @@ Detailed documentation for all DevStack Core services including infrastructure, 
 | **FastAPI (Code-First)** | Python 3.11 | 8000 (HTTP), 8443 (HTTPS) | Comprehensive code-first API | curl /health |
 | **FastAPI (API-First)** | Python 3.11 | 8001 (HTTP), 8444 (HTTPS) | OpenAPI-driven implementation | curl /health |
 | **Go Reference API** | Go 1.23+ | 8002 (HTTP), 8445 (HTTPS) | Production-ready Go implementation | curl /health |
-| **Node.js Reference API** | Node.js 18+ | 8003 (HTTP), 8446 (HTTPS) | Modern async/await patterns | curl /health |
+| **Node.js Reference API** | Node.js 22.24+ | 8003 (HTTP), 8446 (HTTPS) | Modern async/await patterns | curl /health |
 | **Rust Reference API** | Rust 1.70+ | 8004 (HTTP), 8447 (HTTPS) | High-performance async API | curl /health |
 
 **Implementation Patterns:**

@@ -24,6 +24,13 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    ignore:
+      # MySQL does not start on a data directory from 8.0 with anything newer
+      # than 8.4, and 8.4 changes that directory for good, so leaving 8.0 is a
+      # planned migration (8.0 to 8.4 first, or dump and restore), not a bump.
+      # 8.0.46 is the last 8.0 image. Lift this when that migration is done.
+      - dependency-name: "mysql"
+        versions: [">=8.1"]
 
   # Base images of the Dockerfiles this repository builds. Same rule: a
   # `FROM image:${ARG}` is skipped, so the FROM lines carry literal tags.
@@ -123,12 +130,13 @@ updates:
       # golang.org/x/net 0.61.0 kept four known CVEs without a pull request.
       - dependency-type: "all"
     groups:
-      # Batch low-risk patch/minor bumps into a single PR to cut noise.
-      # Majors stay individual: they are the ones worth reading.
-      golang-minor-patch:
-        update-types:
-          - "minor"
-          - "patch"
+      # One PR for everything, indirect modules and v0 to v1 included: a group
+      # cannot select indirect modules, and ungrouped each would get a PR of
+      # its own. A real Go major has a new import path, which Dependabot does
+      # not propose, so no major worth reading alone disappears in here.
+      golang:
+        patterns:
+          - "*"
 
   # Node.js - Express implementation
   - package-ecosystem: "npm"
