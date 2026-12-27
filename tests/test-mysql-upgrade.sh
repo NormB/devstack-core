@@ -130,8 +130,13 @@ upgrade_and_kill() {
   local pid status=0
   bash scripts/upgrade-mysql.sh upgrade --yes > "$WORK/out" 2>&1 &
   pid=$!
+  # At full speed the upgrade takes two seconds, too short to hit it reliably
+  wait_for_log "MySQL upgrades the data now" || failed "8.4 starts to upgrade the data"
+  docker update --cpus 0.2 dev-mysql > /dev/null
   wait_for_log "Server upgrade from '80046' to .* started" || failed "8.4 starts to upgrade the data"
   docker kill dev-mysql > /dev/null
+  echo "Killed at $(date -u +%T.%3N)"
+  docker update --cpus 2 dev-mysql > /dev/null
   wait "$pid" || status=$?
   cat "$WORK/out"
   backup_ids+=("$(grep -o 'backups/[0-9]\{8\}_[0-9]\{6\}' "$WORK/out" | head -n 1 | cut -d/ -f2)")
