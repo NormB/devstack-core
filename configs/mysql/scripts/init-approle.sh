@@ -131,13 +131,18 @@ check_data_version() {
   UPGRADE_OPTION=()
 
   if [ -e "$data/.devstack-upgrade" ]; then
-    rm "$data/.devstack-upgrade"
+    mv "$data/.devstack-upgrade" "$data/.devstack-upgrading"
     UPGRADE_OPTION=(--upgrade=FORCE)
     log_info "Upgrading the data..."
-  # MySQL writes this file since 8.4, when it creates or upgrades the data
-  elif [ -d "$data/mysql" ] && [ ! -e "$data/mysql_upgrade_history" ] &&
-    [[ "$(mysqld --version)" != *"Ver 8.0."* ]]; then
-    log_error "This data is from MySQL 8.0. Nothing was changed. Upgrade it with: bash scripts/upgrade-mysql.sh upgrade"
+  elif [ ! -d "$data/mysql" ]; then
+    log_info "No data yet, MySQL will create it"
+  # MySQL writes this file since 8.4, when it creates data or has upgraded it
+  elif [ -e "$data/mysql_upgrade_history" ]; then
+    rm -f "$data/.devstack-upgrading"
+  elif [ -e "$data/.devstack-upgrading" ]; then
+    log_error "The upgrade of this data to MySQL 8.4 did not finish. Go back with: bash scripts/upgrade-mysql.sh rollback"
+  elif [[ "$(mysqld --version)" != *"Ver 8.0."* ]]; then
+    log_error "This data is not from MySQL 8.4, most likely from 8.0. It was left as it is. Upgrade it with: bash scripts/upgrade-mysql.sh upgrade (after an interrupted first start: docs/UPGRADE_GUIDE.md)"
   fi
 }
 

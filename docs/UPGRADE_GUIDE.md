@@ -542,6 +542,14 @@ This puts the copy back and starts MySQL 8.0. Everything written to MySQL since 
 COMPOSE_FILE=docker-compose.yml:configs/mysql/compose-8.0.yml
 ```
 
+A rollback works once for each upgrade. The script refuses a second one, because it would delete what was written to 8.0 since the first.
+
+**If the upgrade fails or is interrupted:** run the rollback. The script copied the volume and compared the copy before 8.4 touched the data. If the script says that the copy itself was interrupted, 8.4 was never started, and you can simply upgrade again.
+
+**If the script finds a complete copy, but you want to keep the data in use now:** this happens when you brought MySQL 8.0 back in another way. Make sure that MySQL runs and has your data, make a backup with `./devstack backup`, and only then remove the volume that ends in `_mysql_data_8_0`.
+
+**If the first start of a new installation was interrupted:** MySQL 8.4 calls the unfinished data "most likely from 8.0". If this installation never had MySQL data, remove the container with `docker rm -f dev-mysql` and the volume that ends in `_mysql_data`, and start again.
+
 **Instead of the script:** `./devstack restore` also loads a backup of 8.0 into a new, empty 8.4, and upgrades the system tables in it. A backup of 8.4 cannot be restored into 8.0.
 
 ---

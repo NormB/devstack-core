@@ -11,7 +11,7 @@
 #             MySQL, copies its volume, and starts 8.4 on the original. Refuses
 #             if ./devstack verify does not call the backup complete.
 #   rollback  Puts the copy back and starts MySQL 8.0. Everything written to
-#             MySQL since the upgrade is lost.
+#             MySQL since the upgrade is lost. Works once for each upgrade.
 #
 # Usage: bash scripts/upgrade-mysql.sh check
 #        bash scripts/upgrade-mysql.sh upgrade [--yes] [options of devstack backup]
@@ -66,6 +66,57 @@ with_volumes() {
   docker run --rm --network none --entrypoint sh "$@" "$new_image" -c "$script"
 }
 
+# Whether a volume exists. A Docker that does not answer is not a "no".
+volume_exists() {
+  local names
+  names=$(docker volume ls -q) || die "Docker cannot list its volumes. Nothing was changed."
+  grep -Fxq "$1" <<< "$names"
+}
+
+# Stops if dev-mysql belongs to another checkout. Sets container_exists.
+look_at_container() {
+  local id mounted
+  id=$(docker ps -aq --filter 'name=^/dev-mysql$') || die "Docker cannot list its containers. Nothing was changed."
+  container_exists=false
+  if [ -n "$id" ]; then
+    container_exists=true
+    mounted=$(docker inspect -f \
+      '{{range .Mounts}}{{if eq .Destination "/var/lib/mysql"}}{{.Name}}{{end}}{{end}}' dev-mysql) ||
+      die "Docker cannot inspect dev-mysql. Nothing was changed."
+    if [ "$mounted" != "$volume" ]; then
+      die "dev-mysql uses the volume '$mounted', but this directory uses '$volume'.
+  Run this in the directory that dev-mysql was started from. Nothing was changed."
+    fi
+  fi
+}
+
+# Sets data_state to missing, empty, 8.4, unfinished or older
+look_at_data() {
+  data_state=missing
+  if volume_exists "$volume"; then
+    # MySQL writes mysql_upgrade_history since 8.4, when it creates data or has
+    # upgraded it; init-approle.sh leaves .devstack-upgrading before an upgrade.
+    data_state=$(with_volumes '
+      if [ ! -d /data/mysql ]; then echo empty
+      elif [ -e /data/mysql_upgrade_history ]; then echo 8.4
+      elif [ -e /data/.devstack-upgrading ]; then echo unfinished
+      else echo older; fi' -v "$volume:/data:ro") ||
+      die "Docker could not look into the volume $volume. Nothing was changed."
+  fi
+}
+
+# Sets copy_state to missing, interrupted, complete or put-back
+look_at_copy() {
+  copy_state=missing
+  if volume_exists "$copy"; then
+    copy_state=$(with_volumes '
+      if [ -e /data/.put-back ]; then echo put-back
+      elif [ -e /data/.copy-complete ]; then echo complete
+      else echo interrupted; fi' -v "$copy:/data:ro") ||
+      die "Docker could not look into the volume $copy. Nothing was changed; keep that volume."
+  fi
+}
+
 mysql_root() { MYSQL_PWD="$root_password" docker exec -e MYSQL_PWD dev-mysql mysql -u root -N -B -e "$1"; }
 
 # Waits until dev-mysql answers with a version that starts with $1
@@ -103,7 +154,7 @@ start_old() {
   fi
   info "Starting $old_image on the existing data..."
   compose_old up -d --no-deps mysql
-  wait_for_mysql 8.0 || die "MySQL 8.0 does not start."
+  wait_for_mysql 8.0 || die "MySQL 8.0 does not start on this data. Nothing was upgraded."
 }
 
 check() {
@@ -165,15 +216,16 @@ upgrade() {
   if [ -f .env ] && grep -q "^COMPOSE_FILE=.*$OLD_COMPOSE" .env; then
     die "Remove $OLD_COMPOSE from COMPOSE_FILE in .env first; it keeps MySQL on 8.0."
   fi
-  if docker volume inspect "$copy" > /dev/null 2>&1; then
-    die "The volume $copy from an earlier upgrade still exists. If you no longer need it:
-  docker volume rm $copy"
-  fi
 
   check
   confirm "Back up everything, stop MySQL and upgrade it to 8.4?"
   make_backup "$@"
   before=$(inventory)
+  # Left over from an upgrade that never reached 8.4, or put back already. 8.0
+  # has just answered, and its data is in the backup.
+  if [ "$copy_state" != missing ]; then
+    docker volume rm "$copy" > /dev/null
+  fi
 
   info "Stopping MySQL 8.0..."
   mysql_root "SET GLOBAL innodb_fast_shutdown = 0"
@@ -196,7 +248,7 @@ upgrade() {
   info "Starting $new_image; it upgrades the data now..."
   with_volumes 'touch /data/.devstack-upgrade' -v "$volume:/data"
   if ! compose_new up -d --no-deps mysql || ! wait_for_mysql 8.4; then
-    die "MySQL 8.4 did not start. Go back with: bash scripts/upgrade-mysql.sh rollback"
+    die "MySQL 8.4 did not finish the upgrade. Go back with: bash scripts/upgrade-mysql.sh rollback"
   fi
   if ! diff <(echo "$before") <(inventory) >&2; then
     die "The lines above differ after the upgrade. Go back with: bash scripts/upgrade-mysql.sh rollback"
@@ -207,19 +259,31 @@ upgrade() {
 }
 
 rollback() {
-  docker volume inspect "$copy" > /dev/null 2>&1 ||
-    die "There is no volume $copy, so there is nothing to go back to."
-  with_volumes '[ -e /data/.copy-complete ]' -v "$copy:/data:ro" ||
-    die "The copy in $copy was interrupted, before 8.4 was started. The data is still that of 8.0.
-  docker volume rm $copy"
+  case "$copy_state" in
+    missing) die "There is no volume $copy, so there is nothing to go back to. Nothing was changed." ;;
+    interrupted) die "The copy in $copy was interrupted before MySQL 8.4 was started, so there is
+  nothing to go back from. Nothing was changed. To try again: bash scripts/upgrade-mysql.sh upgrade" ;;
+    put-back) die "The copy in $copy was put back already. Doing it again would delete everything
+  written to MySQL 8.0 since then. Nothing was changed." ;;
+  esac
   confirm "Go back to MySQL 8.0? Everything written to MySQL since the upgrade is lost."
 
-  docker rm -f dev-mysql > /dev/null 2>&1 || true
+  if [ "$data_state" = missing ]; then
+    compose_old up --no-start --no-deps mysql
+    container_exists=true
+  fi
+  if [ "$container_exists" = true ]; then
+    docker rm -f dev-mysql > /dev/null || die "Docker cannot remove dev-mysql. Its data was not changed."
+  fi
   info "Putting the data of 8.0 back..."
-  copy_volume "$copy" "$volume" || die "Copying failed. The volume $copy is unchanged; run this again."
-  with_volumes 'rm /data/.copy-complete' -v "$volume:/data"
+  if ! copy_volume "$copy" "$volume" || ! with_volumes 'rm /data/.copy-complete' -v "$volume:/data"; then
+    die "Copying failed; is the disk full? The volume $copy is complete and unchanged. Keep it, and run this again."
+  fi
   compose_old up -d --no-deps mysql
-  wait_for_mysql 8.0 || die "MySQL 8.0 does not start. The volume $copy is unchanged."
+  wait_for_mysql 8.0 || die "MySQL 8.0 does not start. The volume $copy is complete and unchanged. Keep it."
+  with_volumes 'mv /data/.copy-complete /data/.put-back' -v "$copy:/data" ||
+    die "MySQL runs on 8.0 again, but the copy could not be marked as put back.
+  Do not run rollback again: it would delete everything written from now on."
 
   info "MySQL runs on 8.0 again. To keep it there, add this line to .env:
   COMPOSE_FILE=$base_files:$OLD_COMPOSE
@@ -250,22 +314,41 @@ volume=$(jq -r .volumes.mysql_data.name <<< "$config")
 old_image=$(compose_old config --format json | jq -r .services.mysql.image)
 copy="${volume}_8_0"
 
-if ! docker volume inspect "$volume" > /dev/null 2>&1; then
-  info "There is no MySQL data yet. The first start creates it with 8.4."
-  exit 0
+look_at_container
+look_at_data
+look_at_copy
+
+if [ "$command" != rollback ]; then
+  go_back="Go back with: bash scripts/upgrade-mysql.sh rollback"
+  case "$data_state:$copy_state" in
+    8.4:*)
+      info "The MySQL data is on 8.4 already. There is nothing to upgrade."
+      exit 0
+      ;;
+    missing:complete | empty:complete)
+      die "The MySQL data is gone, but $copy is a complete copy of it from 8.0. $go_back"
+      ;;
+    missing:* | empty:*)
+      info "There is no MySQL data yet. The first start creates it with 8.4."
+      exit 0
+      ;;
+    unfinished:complete)
+      die "An upgrade of this data did not finish. $go_back"
+      ;;
+    unfinished:*)
+      die "An upgrade of this data did not finish, and there is no complete copy to go back to.
+  Restore a backup into a new volume: docs/UPGRADE_GUIDE.md"
+      ;;
+    older:complete)
+      die "$copy is a complete copy from an earlier upgrade. $go_back
+  If you want to keep the data that is in use now instead: docs/UPGRADE_GUIDE.md"
+      ;;
+  esac
 fi
 
 root_password=$(docker exec -e VAULT_ADDR=http://localhost:8200 \
   -e VAULT_TOKEN="$(cat ~/.config/vault/root-token)" \
   dev-vault vault kv get -field=root_password secret/mysql) ||
   die "Cannot read secret/mysql from Vault. Is dev-vault running and unsealed?"
-
-if [ "$command" != rollback ]; then
-  # 8.4 writes this file when it creates or upgrades a data directory.
-  if with_volumes '[ -e /data/mysql_upgrade_history ] || [ ! -d /data/mysql ]' -v "$volume:/data:ro"; then
-    info "The MySQL data is not from 8.0. There is nothing to upgrade."
-    exit 0
-  fi
-fi
 
 "$command" "$@"
