@@ -12,8 +12,9 @@
 #   3. after an upgrade that died half way, rollback brings back 8.0 and its
 #      data, and a failing Docker does not make the script give bad advice
 #   4. a second rollback is refused, and deletes nothing
-#   5. the upgrade keeps all data, and 8.4 starts again afterwards
-#   6. rollback works even when the volume of MySQL is gone
+#   5. 8.4 goes on with an upgrade that died, and rollback works even when the
+#      volume of MySQL is gone
+#   6. the upgrade keeps all data, and 8.4 starts again afterwards
 #   7. a backup made with 8.0 can be restored into a new, empty 8.4
 #
 # Uses the names of the DevStack, because docker-compose.yml does, and stops if
@@ -120,6 +121,25 @@ wait_for_log() {
     sleep 0.1
   done
   return 1
+}
+
+# Starts an upgrade, and kills MySQL 8.4 while it changes the data
+upgrade_and_kill() {
+  local pid status=0
+  bash scripts/upgrade-mysql.sh upgrade --yes > "$WORK/out" 2>&1 &
+  pid=$!
+  wait_for_log "Server upgrade from '80046' to .* started" || failed "8.4 starts to upgrade the data"
+  docker kill dev-mysql > /dev/null
+  wait "$pid" || status=$?
+  cat "$WORK/out"
+  backup_ids+=("$(grep -o 'backups/[0-9]\{8\}_[0-9]\{6\}' "$WORK/out" | head -n 1 | cut -d/ -f2)")
+  if grep "Server upgrade from .* completed" <<< "$(docker logs dev-mysql 2>&1)"; then
+    failed "8.4 was killed before it finished"
+  fi
+  if [ "$status" -eq 0 ] || ! refused "Go back with: bash scripts/upgrade-mysql.sh rollback"; then
+    failed "an upgrade that died names the way back"
+  fi
+  pass "an upgrade that died names the way back"
 }
 
 # Prints everything that an upgrade has to keep
@@ -257,23 +277,7 @@ wait_for_version 8.0
 expect_state "the rollback refuses an interrupted copy"
 
 # 3.
-bash scripts/upgrade-mysql.sh upgrade --yes > "$WORK/killed" 2>&1 &
-upgrading=$!
-wait_for_log "Server upgrade from '80046' to .* started" || failed "8.4 starts to upgrade the data"
-docker kill dev-mysql > /dev/null
-status=0
-wait "$upgrading" || status=$?
-cat "$WORK/killed"
-backup_ids+=("$(grep -o 'backups/[0-9]\{8\}_[0-9]\{6\}' "$WORK/killed" | head -n 1 | cut -d/ -f2)")
-if [ "$status" -eq 0 ] || ! grep -q "Go back with: bash scripts/upgrade-mysql.sh rollback" "$WORK/killed"; then
-  failed "an upgrade that died names the way back"
-fi
-pass "an upgrade that died names the way back"
-
-start_new
-wait_for_log "did not finish. Go back with" || failed "8.4 does not start on half upgraded data"
-pass "8.4 does not start on half upgraded data"
-
+upgrade_and_kill
 if upgrade upgrade --yes || ! refused "Go back with"; then
   failed "no new upgrade on half upgraded data"
 fi
@@ -311,6 +315,21 @@ mysql root "$root_password" -e "DELETE FROM dev_database.own WHERE n = 4"
 expect_state "a second rollback is refused and deletes nothing"
 
 # 5.
+upgrade_and_kill
+start_new
+wait_for_version 8.4
+expect_state "8.4 goes on with an upgrade that died, and keeps all data"
+docker rm -f dev-mysql > /dev/null
+docker volume rm "$VOLUME" > /dev/null
+if upgrade upgrade --yes || ! refused "is a complete copy"; then
+  failed "the script points to the copy when the volume of MySQL is gone"
+fi
+pass "the script points to the copy when the volume of MySQL is gone"
+upgrade rollback --yes || failed "the rollback without the volume of MySQL"
+wait_for_version 8.0
+expect_state "the rollback without the volume of MySQL brings back 8.0 and its data"
+
+# 6.
 upgrade upgrade --yes || failed "the upgrade succeeds"
 backup_of_old=$backup_id
 wait_for_version 8.4
@@ -318,13 +337,6 @@ expect_state "the upgrade to 8.4 keeps all data"
 docker compose restart mysql
 wait_for_version 8.4
 expect_state "8.4 starts again on the upgraded data"
-
-# 6.
-docker rm -f dev-mysql > /dev/null
-docker volume rm "$VOLUME" > /dev/null
-upgrade rollback --yes || failed "the rollback without the volume of MySQL"
-wait_for_version 8.0
-expect_state "the rollback without the volume of MySQL brings back 8.0 and its data"
 
 # 7.
 docker rm -f dev-mysql > /dev/null

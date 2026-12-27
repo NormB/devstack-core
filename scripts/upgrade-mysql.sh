@@ -94,8 +94,9 @@ look_at_container() {
 look_at_data() {
   data_state=missing
   if volume_exists "$volume"; then
-    # MySQL writes mysql_upgrade_history since 8.4, when it creates data or has
-    # upgraded it; init-approle.sh leaves .devstack-upgrading before an upgrade.
+    # MySQL writes mysql_upgrade_history since 8.4, when it creates data or is
+    # about to upgrade the system tables; if it dies then, its next start goes
+    # on. init-approle.sh leaves .devstack-upgrading for the time before that.
     data_state=$(with_volumes '
       if [ ! -d /data/mysql ]; then echo empty
       elif [ -e /data/mysql_upgrade_history ]; then echo 8.4
@@ -115,6 +116,13 @@ look_at_copy() {
       else echo interrupted; fi' -v "$copy:/data:ro") ||
       die "Docker could not look into the volume $copy. Nothing was changed; keep that volume."
   fi
+}
+
+read_root_password() {
+  root_password=$(docker exec -e VAULT_ADDR=http://localhost:8200 \
+    -e VAULT_TOKEN="$(cat ~/.config/vault/root-token)" \
+    dev-vault vault kv get -field=root_password secret/mysql) ||
+    die "Cannot read secret/mysql from Vault. Is dev-vault running and unsealed? Nothing was changed."
 }
 
 mysql_root() { MYSQL_PWD="$root_password" docker exec -e MYSQL_PWD dev-mysql mysql -u root -N -B -e "$1"; }
@@ -322,8 +330,14 @@ if [ "$command" != rollback ]; then
   go_back="Go back with: bash scripts/upgrade-mysql.sh rollback"
   case "$data_state:$copy_state" in
     8.4:*)
-      info "The MySQL data is on 8.4 already. There is nothing to upgrade."
-      exit 0
+      read_root_password
+      if mysql_root "SELECT VERSION()" 2> /dev/null | grep -q '^8\.4\.'; then
+        info "MySQL runs on 8.4 already. There is nothing to upgrade."
+        exit 0
+      fi
+      die "MySQL 8.4 has changed this data, but does not answer. Start it with ./devstack start;
+  it finishes an interrupted upgrade by itself. If that does not help: docs/UPGRADE_GUIDE.md
+  $([ "$copy_state" != complete ] || echo "$go_back")"
       ;;
     missing:complete | empty:complete)
       die "The MySQL data is gone, but $copy is a complete copy of it from 8.0. $go_back"
@@ -346,9 +360,5 @@ if [ "$command" != rollback ]; then
   esac
 fi
 
-root_password=$(docker exec -e VAULT_ADDR=http://localhost:8200 \
-  -e VAULT_TOKEN="$(cat ~/.config/vault/root-token)" \
-  dev-vault vault kv get -field=root_password secret/mysql) ||
-  die "Cannot read secret/mysql from Vault. Is dev-vault running and unsealed?"
-
+read_root_password
 "$command" "$@"

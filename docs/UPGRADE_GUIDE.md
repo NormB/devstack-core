@@ -544,7 +544,10 @@ COMPOSE_FILE=docker-compose.yml:configs/mysql/compose-8.0.yml
 
 A rollback works once for each upgrade. The script refuses a second one, because it would delete what was written to 8.0 since the first.
 
-**If the upgrade fails or is interrupted:** run the rollback. The script copied the volume and compared the copy before 8.4 touched the data. If the script says that the copy itself was interrupted, 8.4 was never started, and you can simply upgrade again.
+**If the upgrade fails or is interrupted:** run the rollback, then try the upgrade again. The script copied the volume and compared the copy before 8.4 touched the data, so nothing from before the upgrade is lost.
+
+- If only the script was interrupted, for example by a closed terminal, MySQL 8.4 may be running well. It also finishes an interrupted upgrade by itself on its next start. Look with `./devstack status` before you go back
+- If the rollback says that the copy was interrupted, 8.4 was never started. Upgrade again; the script replaces that copy
 
 **If the script finds a complete copy, but you want to keep the data in use now:** this happens when you brought MySQL 8.0 back in another way. Make sure that MySQL runs and has your data, make a backup with `./devstack backup`, and only then remove the volume that ends in `_mysql_data_8_0`.
 

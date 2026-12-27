@@ -136,7 +136,8 @@ check_data_version() {
     log_info "Upgrading the data..."
   elif [ ! -d "$data/mysql" ]; then
     log_info "No data yet, MySQL will create it"
-  # MySQL writes this file since 8.4, when it creates data or has upgraded it
+  # MySQL writes this file since 8.4, when it creates data or is about to
+  # upgrade the system tables. If it died then, it goes on with that now.
   elif [ -e "$data/mysql_upgrade_history" ]; then
     rm -f "$data/.devstack-upgrading"
   elif [ -e "$data/.devstack-upgrading" ]; then
