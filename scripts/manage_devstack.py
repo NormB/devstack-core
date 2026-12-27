@@ -371,7 +371,7 @@ BACKUP_PARTS = {
 }
 
 
-class PartFailed(Exception):
+class PartError(Exception):
     """A service could not be backed up or restored; the message says why."""
 
 
@@ -415,7 +415,7 @@ def credential(service: str, field: str) -> str:
     """Read a credential that vault-bootstrap.sh stored for a service."""
     value = get_vault_secret(f"secret/{service}", field)
     if not value:
-        raise PartFailed(f"cannot read {field} of secret/{service} from Vault")
+        raise PartError(f"cannot read {field} of secret/{service} from Vault")
     return value
 
 
@@ -443,7 +443,7 @@ def pipe(
         What the command wrote to stderr
 
     Raises:
-        PartFailed: The command failed
+        PartError: The command failed
     """
     with tempfile.TemporaryFile() as errors:
         process = subprocess.Popen(
@@ -467,7 +467,7 @@ def pipe(
         stderr = errors.read().decode(errors="replace").strip()
     if returncode != 0:
         lines = stderr.splitlines()[-3:]
-        raise PartFailed(" / ".join(lines) or f"exit code {returncode}")
+        raise PartError(" / ".join(lines) or f"exit code {returncode}")
     return stderr
 
 
@@ -521,7 +521,7 @@ def restore_postgres(source: BinaryIO) -> None:
         and not re.search(r'ERROR: +role ".*" already exists', line)
     ]
     if errors:
-        raise PartFailed(f"{len(errors)} errors, the first: {errors[0]}")
+        raise PartError(f"{len(errors)} errors, the first: {errors[0]}")
 
 
 def dump_mysql(target: BinaryIO) -> None:
@@ -633,7 +633,7 @@ def forgejo_volume(script: str) -> List[str]:
     """Return the command for a shell script in a container with Forgejo's data."""
     image = docker_output("inspect", "-f", "{{.Image}}", "dev-forgejo")
     if not image:
-        raise PartFailed("dev-forgejo does not exist, start it first")
+        raise PartError("dev-forgejo does not exist, start it first")
     return ["docker", "run", "--rm", "-i", "--network", "none"] + [
         "--volumes-from",
         "dev-forgejo",
@@ -650,7 +650,7 @@ def dump_forgejo(target: BinaryIO) -> None:
     # tar fails on files that change while it reads them
     command = forgejo_volume("tar czf - /data")
     if docker_output("pause", "dev-forgejo") is None:
-        raise PartFailed("cannot pause dev-forgejo")
+        raise PartError("cannot pause dev-forgejo")
     try:
         pipe(command, target=target)
     finally:
@@ -685,7 +685,7 @@ def run_part(action: Callable[[], None], name: str, doing: str, done: str) -> st
     with console.status(f"{doing} {name}..."):
         try:
             action()
-        except (PartFailed, OSError) as e:
+        except (PartError, OSError) as e:
             reason = str(e)
         else:
             reason = ""
@@ -700,7 +700,7 @@ def backup_service(service: str, backup_dir: Path) -> None:
     """Dump one service into the backup directory."""
     name, filename, _ = BACKUP_PARTS[service]
     if not is_running(service):
-        raise PartFailed(
+        raise PartError(
             f"dev-{service} is not running. Start it, or leave {name} out with"
             f" --skip {service}"
         )
@@ -708,7 +708,7 @@ def backup_service(service: str, backup_dir: Path) -> None:
     try:
         with open(path, "wb") as target:
             DUMPS[service](target)
-    except PartFailed:
+    except PartError:
         path.unlink()
         raise
 
@@ -716,12 +716,12 @@ def backup_service(service: str, backup_dir: Path) -> None:
 def restore_service(service: str, path: Path, passphrase: Optional[str]) -> None:
     """Restore one service from its file in a backup directory."""
     if service != "forgejo" and not is_running(service):
-        raise PartFailed(f"dev-{service} is not running, start it first")
+        raise PartError(f"dev-{service} is not running, start it first")
     with tempfile.TemporaryDirectory() as plain_dir:
         if path.suffix == ".gpg":
             plain = Path(plain_dir) / path.stem
             if not decrypt_file_gpg(path, passphrase, plain):
-                raise PartFailed("decryption failed")
+                raise PartError("decryption failed")
             path = plain
         with open(path, "rb") as source:
             RESTORES[service](source)
@@ -2215,9 +2215,6 @@ def restore(backup_name):  # noqa: C901 -- known complex; split it before adding
         for path in (backup_dir / filename, backup_dir / f"{filename}.gpg"):
             if path.exists():
                 files[service] = path
-    env_backup = backup_dir / ".env.backup"
-    if not env_backup.exists():
-        env_backup = backup_dir / ".env.backup.gpg"
     absent = [service for service in BACKUP_PARTS if service not in files]
     if absent:
         console.print(
@@ -2238,7 +2235,7 @@ def restore(backup_name):  # noqa: C901 -- known complex; split it before adding
 
     # If encrypted, get passphrase
     passphrase = None
-    if any(path.suffix == ".gpg" for path in [*files.values(), env_backup]):
+    if any(backup_dir.glob("*.gpg")):
         console.print("[cyan]This backup is encrypted.[/cyan]")
         passphrase = get_backup_passphrase()
         if not passphrase:
@@ -2268,11 +2265,13 @@ def restore(backup_name):  # noqa: C901 -- known complex; split it before adding
             run_command(["docker", "start", "dev-forgejo"], capture=True)
 
     # Restore .env file
-    if env_backup.suffix == ".gpg":
-        if not decrypt_file_gpg(env_backup, passphrase, ENV_FILE):
-            failed.append(".env file")
-    elif env_backup.exists():
+    env_backup = backup_dir / ".env.backup"
+    env_backup_encrypted = backup_dir / ".env.backup.gpg"
+    if env_backup.exists():
         shutil.copy(env_backup, ENV_FILE)
+    elif env_backup_encrypted.exists():
+        if not decrypt_file_gpg(env_backup_encrypted, passphrase, ENV_FILE):
+            failed.append(".env file")
 
     if failed:
         console.print(
