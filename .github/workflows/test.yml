@@ -334,10 +334,8 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
 
-      # Current LTS. The mongodb driver both Node.js apps pin requires
-      # Node >= 20, which the node:18-alpine images they ship do not meet;
-      # that is a Dockerfile problem to fix separately, not a reason to test
-      # on a runtime the dependencies reject.
+      # The oldest line the dependencies of both Node.js apps accept: the
+      # mongodb driver requires Node >= 22.24. The images ship a newer one.
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
