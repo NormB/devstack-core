@@ -120,7 +120,7 @@ check() {
 
   info "Running MySQL's own upgrade check..."
   report=$(docker run --rm -i --network container:dev-mysql --entrypoint mysqlsh "$new_image" \
-    --no-wizard --passwords-from-stdin --host=127.0.0.1 --user=root \
+    --no-wizard --passwords-from-stdin --password --host=127.0.0.1 --user=root \
     -- util check-for-server-upgrade --output-format=JSON <<< "$root_password") || true
   if ! jq -e 'has("errorCount")' <<< "$report" > /dev/null 2>&1; then
     echo "$report" >&2
