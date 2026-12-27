@@ -140,6 +140,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Fixed versions of the dependencies with open advisories**
   - axios 1.23.0, klauspost/compress 1.20.2 and dnspython 2.9.2
+  - golang.org/x/net 0.65.0 in the Go reference API (CVE-2026-78661, CVE-2026-97044, CVE-2026-97045, CVE-2026-97047); Dependabot now updates its indirect Go dependencies too
+  - Forgejo 17.0.5, which is built with a golang.org/x/net that has the same fixes
   - minimatch and glob in the Node.js and TypeScript reference APIs, by `overrides` in `package.json`: jest and nodemon still ask for older versions
   - The Rust reference API no longer builds the `cookie` crate; none of its handlers use cookies
 
