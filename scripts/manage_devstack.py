@@ -529,7 +529,7 @@ def dump_mysql(target: BinaryIO) -> None:
     # As root: the account in the "user" field only sees its own database.
     pipe(
         ["docker", "exec", "-e", "MYSQL_PWD", "dev-mysql"]
-        + ["mysqldump", "-u", "root", "--all-databases", "--single-transaction"]
+        + ["mysqldump", "-u", "devuser", "--all-databases", "--single-transaction"]
         + ["--routines", "--events", "--hex-blob", "--flush-privileges"],
         env={"MYSQL_PWD": credential("mysql", "root_password")},
         target=target,
