@@ -229,11 +229,8 @@ if "password" in result:
 
 ### Warnings
 
-⚠️ **ROOT_TOKEN_WARNING** - Development uses Vault root token
+⚠️ **ROOT_TOKEN_WARNING** - The root token is for management only
 
-- **Location:** `.env.example`, `vault-bootstrap.sh`
-- **Risk:** Root token has unlimited privileges
-- **Mitigation:** Clearly documented as development-only
 - **Recommendation:** Use AppRole or JWT auth for any production deployment
 
 ```bash

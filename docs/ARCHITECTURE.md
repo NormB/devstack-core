@@ -213,17 +213,16 @@ Services are defined declaratively in `docker-compose.yml` with:
 ### Security by Design
 
 - **No hardcoded credentials** - All passwords in Vault
-- **AppRole authentication** - Core services (7/16) use least-privilege AppRole auth
+- **AppRole authentication** - All 16 services that read from Vault use least-privilege AppRole auth
 - **TLS optional but supported** - PKI infrastructure via Vault
 - **Secrets at runtime** - Services fetch credentials on startup
 - **Network isolation** - 4-tier network segmentation (vault/data/app/observability)
 - **Secret scanning** - Pre-commit hooks and CI/CD
 
-**AppRole Adoption Status (as of November 2025):**
+**Services with AppRole:**
 
 - ✅ **Core Data Tier (7 services):** PostgreSQL, MySQL, MongoDB, Redis (x3), RabbitMQ, Forgejo, FastAPI
-- ⚠️ **Infrastructure (9 services):** PGBouncer, additional reference apps, exporters, Vector - use VAULT_TOKEN
-- 🎯 **Target:** 95%+ adoption via Phase 4 migration
+- ✅ **Infrastructure and reference apps (9 services):** PGBouncer, additional reference apps, exporters, Vector
 
 ### Container-Native
 

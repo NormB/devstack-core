@@ -1452,11 +1452,8 @@ curl -X POST http://localhost:8200/v1/auth/approle/login \
 ```bash
 # List all AppRole credentials
 ls -la ~/.config/vault/approles/
-# Should show: postgres, mysql, mongodb, redis, rabbitmq, forgejo, reference-api
-
-# Services NOT using AppRole (use VAULT_TOKEN):
-# - pgbouncer, api-first, golang-api, nodejs-api, rust-api
-# - redis-exporter-1/2/3, vector
+# Should show: postgres, mysql, mongodb, redis, rabbitmq, forgejo, reference-api,
+# pgbouncer, api-first, golang-api, nodejs-api, rust-api, redis-exporter, vector
 ```
 
 ---

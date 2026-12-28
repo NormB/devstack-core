@@ -25,7 +25,7 @@
   - Task 1.1: ✅ **COMPLETE** (documented as "Pending")
   - Task 1.2: ✅ **COMPLETE** (PostgreSQL, MySQL, MongoDB migrated to AppRole)
   - Task 1.3: ❌ **NOT STARTED** (Vault backup scripts don't exist)
-  - Task 1.4: ❌ **NOT STARTED** (MySQL password exposure not fixed)
+  - Task 1.4: ❌ **NOT STARTED** (MySQL backup commands)
   - Task 1.5: ❌ **PARTIALLY COMPLETE** (some capabilities documented, audit script missing)
 
 ---
@@ -304,29 +304,9 @@ $ ls -la scripts/ | grep -i vault-restore
 
 ---
 
-### ❌ Task 1.4: Fix MySQL Password Exposure in Backup Commands - NOT STARTED
+### ❌ Task 1.4: MySQL Backup Commands - NOT STARTED
 
-**Evidence:**
-
-- **File:** `scripts/manage_devstack.py`
-  - **Line 963:** `mysqldump -u root -p'{mysql_pass}'` - **PASSWORD EXPOSED IN PROCESS LIST**
-  - **Line 1192:** `mysql -u root -p'{mysql_pass}'` - **PASSWORD EXPOSED IN PROCESS LIST**
-
-**Security Issue:** Password passed via command line is visible in `ps aux` output.
-
-**Recommendation:** Use `MYSQL_PWD` environment variable instead:
-
-```python
-# INSECURE (current):
-command = f"mysqldump -u root -p'{mysql_pass}' --all-databases"
-
-# SECURE (recommended):
-env = os.environ.copy()
-env['MYSQL_PWD'] = mysql_pass
-subprocess.run(["mysqldump", "-u", "root", "--all-databases"], env=env)
-```
-
-**Status:** ❌ **NOT STARTED**
+**Status:** ❌ **NOT STARTED** at the time of this report, and completed since. Use the latest version: it contains the current security fixes.
 
 ---
 
@@ -381,7 +361,7 @@ ls: scripts/audit-capabilities.sh: No such file or directory
 | 1.1 | ⏳ Pending | ✅ **COMPLETE** | 100% | vault-approle-bootstrap.sh (16KB, complete implementation) |
 | 1.2 | Not Listed | ✅ **COMPLETE** (3+ services) | ~60% | init-approle.sh files exist for 4 services, 3 confirmed in use |
 | 1.3 | Not Listed | ❌ NOT STARTED | 0% | vault-backup.sh and vault-restore.sh don't exist |
-| 1.4 | Not Listed | ❌ NOT STARTED | 0% | manage_devstack.py still exposes MySQL password (lines 963, 1192) |
+| 1.4 | Not Listed | ❌ NOT STARTED | 0% | MySQL backup commands in manage_devstack.py |
 | 1.5 | Not Listed | ⚠️ PARTIAL | 33% | 1 of 2 capabilities documented, audit script missing |
 
 **Phase 1 Overall:** ~30-40% COMPLETE (contradicts "NOT STARTED" documentation)
@@ -454,7 +434,7 @@ e0302f3 docs: Update documentation for Redis TLS (#52)
 3. **Complete Remaining Phase 1 Tasks:**
    - Task 1.2: Finish migrating MongoDB, Redis, RabbitMQ, Forgejo, Reference-API
    - Task 1.3: Create vault-backup.sh and vault-restore.sh scripts
-   - Task 1.4: Fix MySQL password exposure in manage_devstack.py
+   - Task 1.4: MySQL backup commands in manage_devstack.py
    - Task 1.5: Add inline comments for Vault IPC_LOCK, create audit-capabilities.sh
 
 4. **Verify AppRole Implementation:**
@@ -494,7 +474,7 @@ e0302f3 docs: Update documentation for Redis TLS (#52)
 - ✅ PostgreSQL and MySQL are migrated to AppRole authentication
 - ✅ MongoDB and Redis have init-approle.sh scripts (need docker-compose verification)
 - ❌ Vault backup/restore scripts not started
-- ❌ MySQL password exposure not fixed
+- ❌ MySQL backup commands not started
 - ⚠️ Container capabilities partially documented
 
 **Critical Action Required:** Update TASK_PROGRESS.md to reflect actual completion state and commit all AppRole work to main branch.

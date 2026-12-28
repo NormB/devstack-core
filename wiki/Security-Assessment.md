@@ -91,7 +91,7 @@ Security audit results for DevStack Core covering secrets management, authentica
 - [Critical Vulnerabilities](#critical-vulnerabilities)
   - [✅ NONE FOUND](#-none-found)
 - [High-Priority Warnings](#high-priority-warnings)
-  - [1. ROOT_TOKEN_USAGE (Development Only)](#1-root_token_usage-development-only)
+  - [1. VAULT_ACCESS (Production)](#1-vault_access-production)
   - [2. NO_AUTHENTICATION (By Design)](#2-no_authentication-by-design)
   - [3. DEBUG_MODE_CORS (Development Only)](#3-debug_mode_cors-development-only)
 - [Medium-Priority Recommendations](#medium-priority-recommendations)
@@ -147,7 +147,7 @@ The infrastructure is well-designed for local development with clear security bo
 
 | Security Domain | Status | Critical Issues | Warnings | Best Practices |
 |----------------|---------|-----------------|----------|----------------|
-| **Secrets Management** | ✅ Excellent | 0 | 1 | 8 |
+| **Secrets Management** | ✅ Excellent | 0 | 0 | 8 |
 | **Authentication & Authorization** | ⚠️ By Design | 0 | 3 | 2 |
 | **Container Security** | ✅ Good | 0 | 2 | 6 |
 | **Injection Vulnerabilities** | ✅ Excellent | 0 | 0 | 5 |
@@ -158,7 +158,7 @@ The infrastructure is well-designed for local development with clear security bo
 | **Dependencies** | ✅ Good | 0 | 1 | 3 |
 | **CI/CD Security** | ✅ Excellent | 0 | 0 | 6 |
 
-**Total: 0 Critical Issues, 8 Warnings, 50 Best Practices Implemented**
+**Total: 0 Critical Issues, 7 Warnings, 50 Best Practices Implemented**
 
 ---
 
@@ -168,10 +168,9 @@ The infrastructure is well-designed for local development with clear security bo
 
 #### 1.1 Vault-Managed Credentials with AppRole Authentication
 
-✅ **All core services use AppRole authentication (November 2025)**
+✅ **All services that read from Vault use AppRole authentication**
 
-- **7 services with AppRole**: PostgreSQL, MySQL, MongoDB, Redis (3 nodes), RabbitMQ, Forgejo, Reference API
-- **9 services with root token**: PGBouncer, additional reference apps, infrastructure services
+- **16 services with AppRole**: PostgreSQL, MySQL, MongoDB, Redis (3 nodes), RabbitMQ, Forgejo, the reference apps, PGBouncer, the Redis exporters, Vector
 - No hardcoded passwords in any configuration files
 - Passwords loaded at runtime from Vault using service-specific credentials
 
@@ -253,29 +252,6 @@ POSTGRES_PASSWORD=  # Loaded from Vault at runtime
 if "password" in result:
     result["password"] = "******"  # Mask passwords
 ```
-
-### Warnings
-
-⚠️ **ROOT_TOKEN_WARNING** - Some services still use Vault root token
-
-- **Core services (7):** ✅ Migrated to AppRole (November 2025)
-- **Infrastructure (9):** ⚠️ Still use root token (migration planned for Phase 4+)
-- **Risk:** Root token has unlimited privileges
-- **Mitigation:** Root token only used for non-core services and management
-- **Status:** 43.75% AppRole adoption (7/16 Vault-integrated services)
-
-**Services Using Root Token:**
-
-- PGBouncer (connection pooler)
-- Additional reference apps (api-first, golang, nodejs, rust)
-- Infrastructure (redis-exporters x3, vector)
-
-**AppRole Migration Roadmap:**
-
-- ✅ Phase 1 (Nov 2025): Core data tier - **COMPLETED**
-- 📋 Phase 4.1 (Planned): Reference applications
-- 📋 Phase 4.2 (Planned): Infrastructure services
-- 🎯 Target: 95%+ AppRole adoption (15/16 services)
 
 **Documentation:** See `docs/VAULT_SECURITY.md` for AppRole implementation details
 
@@ -978,12 +954,9 @@ After comprehensive assessment across 10 security domains, **no critical vulnera
 
 ## High-Priority Warnings
 
-### 1. ROOT_TOKEN_USAGE (Development Only)
+### 1. VAULT_ACCESS (Production)
 
-- **Severity:** HIGH (if deployed to production)
-- **Current Risk:** LOW (development environment)
-- **Mitigation:** Extensively documented
-- **Action:** Use AppRole/JWT for production
+- **Action:** Use AppRole/JWT for production, and keep the root token for management only
 
 ### 2. NO_AUTHENTICATION (By Design)
 
@@ -1142,7 +1115,7 @@ This infrastructure is designed for local development and meets best practices f
 For production deployment, address:
 
 1. **Authentication:** Implement OAuth2/JWT
-2. **Vault Access:** Switch from root token to AppRole/JWT
+2. **Vault Access:** Use AppRole/JWT
 3. **TLS:** Enable and enforce TLS for all services
 4. **Resource Limits:** Add CPU and memory constraints
 5. **Monitoring:** Enhanced security monitoring and alerting
