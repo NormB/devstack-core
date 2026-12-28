@@ -141,6 +141,9 @@ check_data_version() {
   # MySQL writes this file since 8.4, when it creates data or is about to
   # upgrade the system tables. If it died then, it goes on with that now.
   elif [ -e "$data/mysql_upgrade_history" ]; then
+    if is_mysql_8_0; then
+      log_error "This data is from MySQL 8.4, and 8.0 cannot use it. It was left as it is. Start MySQL 8.4 again, or see docs/UPGRADE_GUIDE.md"
+    fi
     rm -f "$data/.devstack-upgrading"
   elif [ -e "$data/.devstack-upgrading" ]; then
     log_error "The upgrade of this data to MySQL 8.4 did not finish. Go back with: bash scripts/upgrade-mysql.sh rollback"

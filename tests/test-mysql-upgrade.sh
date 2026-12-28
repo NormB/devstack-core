@@ -9,17 +9,18 @@
 #      permission to upgrade is used up by 8.0, but not by a start that fails
 #      before MySQL runs
 #   2. the script refuses to work on the MySQL of another checkout, to upgrade
-#      when accounts could not log in to 8.4 or MySQL is not in the backup, and
-#      to go back to an interrupted copy
+#      when accounts could not log in to 8.4 or MySQL is not in the backup, to
+#      touch a volume that it did not make, and to go back to an interrupted copy
 #   3. when 8.4 or 8.0 cannot start: rollback puts the data back once, and never
 #      replaces data of 8.0 that may be newer than the copy
 #   4. after an upgrade that died half way, and a rollback that died half way,
 #      rollback brings back 8.0 and its data; a failing Docker does not make the
 #      script give bad advice
 #   5. 8.4 goes on with an upgrade that died, and rollback works even when the
-#      volume of MySQL is gone
-#   6. the upgrade keeps all data, 8.4 starts again afterwards, and rollback
-#      brings back 8.0 and its data
+#      volume of MySQL is gone; a copy stays when MySQL has new data that was not
+#      made from it
+#   6. the upgrade keeps all data, 8.4 starts again afterwards, 8.0 refuses the
+#      data of 8.4, and rollback brings back 8.0 and its data
 #   7. a backup made with 8.0 can be restored into a new, empty 8.4
 #
 # Uses the names of the DevStack, because docker-compose.yml does, and stops if
@@ -146,6 +147,32 @@ rows_stay() {
   fi
   mysql root "$root_password" -e "DELETE FROM dev_database.own WHERE n = 4"
   expect_state "$1"
+}
+
+# A new data directory is set up by a temporary MySQL, which answers too
+wait_for_first_start() {
+  wait_for_log "MySQL init process done" || failed "MySQL creates new data"
+}
+
+# in_copy <command>: runs it in the volume of the copy, read-only
+in_copy() { docker run --rm --entrypoint sh -v "${VOLUME}_8_0:/data:ro" "$OLD_IMAGE" -c "$1"; }
+
+# MySQL 8.0 gets a new, empty volume, beside a copy that was put back
+copy_stays_beside_new_data() {
+  docker rm -f dev-mysql > /dev/null
+  docker volume rm "$VOLUME" > /dev/null
+  COMPOSE_FILE="$COMPOSE_FILE:$OLD_COMPOSE" docker compose up -d --no-deps mysql
+  wait_for_first_start
+  wait_for_version 8.0
+  if upgrade upgrade --yes || ! refused "${VOLUME}_8_0 holds other data"; then
+    failed "an upgrade keeps a copy that was not made from the volume in use"
+  fi
+  if upgrade rollback --yes || ! refused "${VOLUME}_8_0 holds other data"; then
+    failed "a rollback does not replace data that was not made from the copy"
+  fi
+  in_copy "[ -e /data/.put-back ] && [ -e /data/dev_database/own.ibd ]" ||
+    failed "a copy that was not made from the volume in use is still there"
+  pass "a copy that was not made from the volume in use is still there"
 }
 
 # Starts an upgrade, and kills MySQL 8.4 while it changes the data
@@ -318,11 +345,41 @@ wait_for_version 8.0
 expect_state "the upgrade stops when MySQL is not in the backup"
 sleep 1 # the name of a backup is the second it started in
 
-# What a script leaves that was killed while it copied. The next upgrade has to
-# clear it away.
 docker volume create "${VOLUME}_8_0" > /dev/null
-docker run --rm --entrypoint touch -v "${VOLUME}_8_0:/data" \
-  "$(docker inspect -f '{{.Config.Image}}' dev-mysql)" /data/ibdata1
+docker run --rm --entrypoint sh -v "${VOLUME}_8_0:/data" "$OLD_IMAGE" -c "echo mine > /data/mine"
+if upgrade upgrade --yes || ! refused "did not make the volume ${VOLUME}_8_0"; then
+  failed "an upgrade keeps a volume that the script did not make"
+fi
+if upgrade rollback --yes || ! refused "did not make the volume ${VOLUME}_8_0"; then
+  failed "a rollback keeps a volume that the script did not make"
+fi
+in_copy "grep -q mine /data/mine" || failed "a volume that the script did not make is still there"
+expect_state "a volume that the script did not make is still there"
+docker volume rm "${VOLUME}_8_0" > /dev/null
+
+# A docker whose container dies after it has emptied a volume and before it
+# copies; with DIES=script, upgrade-mysql.sh dies at that moment
+mkdir "$WORK/bin2"
+cat > "$WORK/bin2/docker" << 'EOF'
+#!/bin/bash
+script=${*: -1}
+if [ "$1" = run ] && [[ "$script" == *"cp -a"* ]]; then
+  "$REAL_DOCKER" "${@:1:$#-1}" "${script%%cp -a*}"
+  if [ "$DIES" = script ]; then
+    kill -9 "$PPID"
+  fi
+  exit 137
+fi
+exec "$REAL_DOCKER" "$@"
+EOF
+chmod +x "$WORK/bin2/docker"
+REAL_DOCKER=$(command -v docker)
+export REAL_DOCKER
+if DIES=script PATH="$WORK/bin2:$PATH" upgrade upgrade --yes; then
+  failed "the script dies while it copies"
+fi
+sleep 1 # the name of a backup is the second it started in
+start_old
 if upgrade rollback --yes || ! refused "was interrupted"; then
   failed "the rollback refuses an interrupted copy"
 fi
@@ -390,21 +447,7 @@ if PATH="$WORK/bin:$PATH" upgrade rollback --yes || ! refused "Docker could not 
 fi
 pass "a rollback with a failing docker run gives no command to delete the copy"
 
-# Dies after it has deleted the data and before it copies
-mkdir "$WORK/bin2"
-cat > "$WORK/bin2/docker" << 'EOF'
-#!/bin/bash
-script=${*: -1}
-if [ "$1" = run ] && [[ "$script" == *"cp -a"* ]]; then
-  "$REAL_DOCKER" "${@:1:$#-1}" "${script%%cp -a*}"
-  exit 137
-fi
-exec "$REAL_DOCKER" "$@"
-EOF
-chmod +x "$WORK/bin2/docker"
-REAL_DOCKER=$(command -v docker)
-export REAL_DOCKER
-if PATH="$WORK/bin2:$PATH" upgrade rollback --yes || ! refused "run this again"; then
+if DIES=docker PATH="$WORK/bin2:$PATH" upgrade rollback --yes || ! refused "run this again"; then
   failed "a rollback that died says so"
 fi
 in_volume "[ ! -e /data/mysql ]" || failed "the rollback died after it had deleted the data"
@@ -432,19 +475,29 @@ if upgrade upgrade --yes || ! refused "is a complete copy"; then
 fi
 pass "the script points to the copy when the volume of MySQL is gone"
 start_new
+wait_for_first_start
 wait_for_version 8.4
-if ! upgrade check || ! refused "${VOLUME}_8_0 is a complete copy"; then
+if ! upgrade check || ! refused "${VOLUME}_8_0 holds other data"; then
   failed "the script points to the copy when 8.4 has created new data"
 fi
 pass "the script points to the copy when 8.4 has created new data"
-# The second time, the copy is one that was put back already
-for copy in "a new" "a used"; do
-  docker rm -f dev-mysql > /dev/null
-  docker volume rm "$VOLUME" > /dev/null
-  upgrade rollback --yes || failed "the rollback without the volume of MySQL, from $copy copy"
-  wait_for_version 8.0
-  expect_state "the rollback without the volume of MySQL, from $copy copy"
-done
+if upgrade rollback --yes || ! refused "${VOLUME}_8_0 holds other data"; then
+  failed "a rollback does not replace new data of 8.4"
+fi
+wait_for_version 8.4
+pass "a rollback does not replace new data of 8.4"
+docker rm -f dev-mysql > /dev/null
+docker volume rm "$VOLUME" > /dev/null
+upgrade rollback --yes || failed "the rollback without the volume of MySQL"
+wait_for_version 8.0
+expect_state "the rollback without the volume of MySQL brings back 8.0 and its data"
+
+copy_stays_beside_new_data
+docker rm -f dev-mysql > /dev/null
+docker volume rm "$VOLUME" > /dev/null
+upgrade rollback --yes || failed "a used copy can be put back when the volume is gone"
+wait_for_version 8.0
+expect_state "a used copy can be put back when the volume is gone"
 
 # 6.
 upgrade upgrade --yes || failed "the upgrade succeeds"
@@ -454,6 +507,14 @@ expect_state "the upgrade to 8.4 keeps all data"
 docker compose restart mysql
 wait_for_version 8.4
 expect_state "8.4 starts again on the upgraded data"
+if ! upgrade check || ! refused "${VOLUME}_8_0 is a complete copy"; then
+  failed "the script names the complete copy when MySQL runs on 8.4"
+fi
+COMPOSE_FILE="$COMPOSE_FILE:$OLD_COMPOSE" docker compose up -d --no-deps mysql
+wait_for_log "8.0 cannot use it" || failed "8.0 refuses the data of 8.4"
+start_new
+wait_for_version 8.4
+expect_state "8.0 refuses the data of 8.4 and leaves it as it is"
 upgrade rollback --yes || failed "the rollback after an upgrade"
 wait_for_version 8.0
 expect_state "the rollback after an upgrade brings back 8.0 and its data"

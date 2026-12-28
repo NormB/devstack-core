@@ -551,10 +551,12 @@ A rollback works once for each upgrade. The script refuses a second one, because
 - If the rollback itself is interrupted, run it again. No MySQL starts on the data until the rollback has finished
 - If the rollback says that the data is back but MySQL 8.0 does not answer, the rollback is done. Start 8.0 with `bash scripts/upgrade-mysql.sh check` when the cause is gone
 
-**If the script says that it cannot know which data you need:** MySQL 8.0 has data in use, and there is also a complete copy from an earlier upgrade. This happens when you went on with 8.0 after an upgrade that stopped early. Add the `COMPOSE_FILE` line above to `.env`, start MySQL and look at your data.
+**If the script says that it cannot know which data you need:** MySQL has data in use, and there is also a copy from an earlier upgrade that may hold other data. This happens when you went on with 8.0 after an upgrade that stopped early, or when the volume of MySQL was removed and created anew. Look at the data in use first; if it is from 8.0, add the `COMPOSE_FILE` line above to `.env` and start MySQL.
 
 - To keep the data in use, make a backup with `./devstack backup`, check it with `./devstack verify`, and only then remove the volume that ends in `_mysql_data_8_0`
 - To get the copy back instead, make a backup in the same way, remove the container with `docker rm -f dev-mysql` and the volume that ends in `_mysql_data`, and run the rollback
+
+**If the script says that it did not make the volume:** a volume that ends in `_mysql_data_8_0` exists, but not from this script. Look at what it holds and save what you need. The script needs that name, so remove the volume before you upgrade.
 
 **If the first start of a new installation was interrupted:** MySQL 8.4 calls the unfinished data "most likely from 8.0". If this installation never had MySQL data, remove the container with `docker rm -f dev-mysql` and the volume that ends in `_mysql_data`, and start again.
 

@@ -30,6 +30,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 # The compose file that puts the mysql service back on 8.0
 OLD_COMPOSE=configs/mysql/compose-8.0.yml
+COPY_LABEL=devstack.mysql-copy-id
 
 info() { echo "[INFO] $1"; }
 
@@ -97,31 +98,75 @@ look_at_container() {
 #   unfinished      8.4 was started to upgrade it, but did not get that far
 #   prepared        8.4 may upgrade it, but no MySQL has started since the copy
 #   older           data of 8.0
+# and data_id to the ID of the last copy that was made from this volume
 look_at_data() {
+  local found
   data_state=missing
+  data_id=""
   if volume_exists "$volume"; then
     # MySQL writes mysql_upgrade_history since 8.4, when it creates data or is
     # about to upgrade the system tables; if it dies then, its next start goes on.
-    data_state=$(with_volumes '
+    found=$(with_volumes '
       if [ -e /data/.devstack-rollback ]; then echo half-put-back
       elif [ ! -d /data/mysql ]; then echo empty
       elif [ -e /data/mysql_upgrade_history ]; then echo 8.4
       elif [ -e /data/.devstack-upgrading ]; then echo unfinished
       elif [ -e /data/.devstack-upgrade ]; then echo prepared
-      else echo older; fi' -v "$volume:/data:ro") ||
+      else echo older; fi
+      if [ -e /data/.devstack-copy-id ]; then cat /data/.devstack-copy-id; fi' -v "$volume:/data:ro") ||
       die "Docker could not look into the volume $volume. Nothing was changed."
+    data_state=${found%%$'\n'*}
+    data_id=${found#"$data_state"}
+    data_id=${data_id#$'\n'}
   fi
 }
 
-# Sets copy_state to missing, interrupted, complete or put-back
+# The ID that this script gave a copy as a label when it created the volume
+label_of_copy() { docker volume inspect -f "{{index .Labels \"$COPY_LABEL\"}}" "$copy"; }
+
+# Sets copy_state to missing, interrupted, complete or put-back, and copy_origin
+# to same (made from the volume in use), other (from another one) or foreign (not
+# made by this script). Call look_at_data first.
 look_at_copy() {
+  local id
   copy_state=missing
+  copy_origin=same
   if volume_exists "$copy"; then
     copy_state=$(with_volumes '
       if [ -e /data/.put-back ]; then echo put-back
       elif [ -e /data/.copy-complete ]; then echo complete
       else echo interrupted; fi' -v "$copy:/data:ro") ||
       die "Docker could not look into the volume $copy. Nothing was changed; keep that volume."
+    id=$(label_of_copy) || die "Docker cannot inspect the volume $copy. Nothing was changed; keep that volume."
+    if [[ ! "$id" =~ ^[0-9a-f-]{36}$ ]]; then
+      copy_origin=foreign
+    elif [ "$id" != "$data_id" ]; then
+      copy_origin=other
+    fi
+  fi
+}
+
+# Stops unless the copy was made by this script, from the volume in use
+require_own_copy() {
+  case "$copy_origin" in
+    foreign) die "This script did not make the volume $copy, but needs that name for its copy.
+  It may hold something that you need. Nothing was changed. How to go on: docs/UPGRADE_GUIDE.md" ;;
+    other) die "The volume $copy holds other data of MySQL 8.0 than the volume in use, probably from
+  before $volume was created anew. This script cannot know which of them you need.
+  Nothing was changed. How to go on: docs/UPGRADE_GUIDE.md" ;;
+  esac
+}
+
+# Asks, and stops if a volume has changed while the question was open
+confirm_state() {
+  local before="$data_state $data_id $copy_state $copy_origin"
+  confirm "$1"
+  if [ "$assume_yes" = false ]; then
+    look_at_data
+    look_at_copy
+    if [ "$before" != "$data_state $data_id $copy_state $copy_origin" ]; then
+      die "The volumes of MySQL have changed while this script waited for your answer. Nothing was changed; run it again."
+    fi
   fi
 }
 
@@ -232,20 +277,28 @@ copy_volume() {
 }
 
 upgrade() {
-  local before
+  local before id=""
   if [ -f .env ] && grep -q "^COMPOSE_FILE=.*$OLD_COMPOSE" .env; then
     die "Remove $OLD_COMPOSE from COMPOSE_FILE in .env first; it keeps MySQL on 8.0."
   fi
 
   check
-  confirm "Back up everything, stop MySQL and upgrade it to 8.4?"
+  look_at_data # 8.0 has used up an unused permission to upgrade
+  confirm_state "Back up everything, stop MySQL and upgrade it to 8.4?"
   make_backup "$@"
   before=$(inventory)
   # Left over from an upgrade that never reached 8.4, or put back already. 8.0
   # has just answered, and its data is in the backup.
-  if [ "$copy_state" != missing ]; then
-    docker volume rm "$copy" > /dev/null
-  fi
+  look_at_data
+  look_at_copy
+  require_own_copy
+  case "$copy_state" in
+    complete) die "A complete copy has appeared in $copy. Nothing was changed." ;;
+    interrupted | put-back)
+      info "Removing the volume $copy, an old copy of this data..."
+      docker volume rm "$copy" > /dev/null
+      ;;
+  esac
 
   info "Stopping MySQL 8.0..."
   mysql_root "SET GLOBAL innodb_fast_shutdown = 0"
@@ -256,13 +309,20 @@ upgrade() {
   fi
 
   info "Copying its data to the volume $copy..."
-  docker volume create "$copy" > /dev/null
+  # The ID in both volumes tells later runs that the copy was made from this one.
   # From .copy-complete on, the copy may replace the original; .devstack-upgrade
   # lets 8.4 change the original.
-  if ! copy_volume "$volume" "$copy" ||
-    ! with_volumes 'touch /copy/.copy-complete && touch /data/.devstack-upgrade' \
-      -v "$copy:/copy" -v "$volume:/data"; then
-    docker volume rm "$copy" > /dev/null || true
+  if ! {
+    id=$(with_volumes 'tee /data/.devstack-copy-id < /proc/sys/kernel/random/uuid' -v "$volume:/data") &&
+      docker volume create --label "$COPY_LABEL=$id" "$copy" > /dev/null &&
+      [ "$(label_of_copy)" = "$id" ] &&
+      copy_volume "$volume" "$copy" &&
+      with_volumes 'touch /copy/.copy-complete && touch /data/.devstack-upgrade' \
+        -v "$copy:/copy" -v "$volume:/data"
+  }; then
+    if [ -n "$id" ] && [ "$(label_of_copy 2> /dev/null)" = "$id" ]; then
+      docker volume rm "$copy" > /dev/null || true
+    fi
     compose_old up -d --no-deps mysql
     die "The copy failed; is the disk full? MySQL 8.0 was started again; nothing was upgraded."
   fi
@@ -280,21 +340,33 @@ upgrade() {
 }
 
 rollback() {
-  # Only data that nobody can have written to since the copy, or that 8.4 has
-  # changed, may be replaced.
-  case "$data_state:$copy_state" in
-    *:missing) die "There is no volume $copy, so there is nothing to go back to. Nothing was changed." ;;
-    *:interrupted) die "The copy in $copy was interrupted, so it cannot be put back. Nothing was changed." ;;
-    missing:* | empty:* | half-put-back:* | *:complete)
+  if [ "$copy_state" = missing ]; then
+    die "There is no volume $copy, so there is nothing to go back to. Nothing was changed.
+  A backup can be restored into a new volume: docs/UPGRADE_GUIDE.md"
+  fi
+  if [ "$copy_origin" = foreign ]; then
+    require_own_copy
+  fi
+  if [ "$copy_state" = interrupted ]; then
+    die "The copy in $copy was interrupted, so it cannot be put back. Nothing was changed."
+  fi
+  # Data is replaced only if it was upgraded from this copy, and nobody can have
+  # written to it with 8.0 since.
+  case "$data_state" in
+    missing | empty | half-put-back) ;;
+    *)
+      require_own_copy
+      if [ "$copy_state" = put-back ]; then
+        die "The copy in $copy was put back already. Doing it again would delete everything
+  written to MySQL since then. Nothing was changed."
+      fi
       if [ "$data_state" = older ]; then
         die "The data in use is that of MySQL 8.0 already, and it may be newer than the copy in
   $copy. Nothing was changed. How to go on: docs/UPGRADE_GUIDE.md"
       fi
       ;;
-    *:put-back) die "The copy in $copy was put back already. Doing it again would delete everything
-  written to MySQL since then. Nothing was changed." ;;
   esac
-  confirm "Go back to MySQL 8.0? Everything written to MySQL since the upgrade is lost."
+  confirm_state "Go back to MySQL 8.0? Everything written to MySQL since the upgrade is lost."
 
   if [ "$data_state" = missing ]; then
     compose_old up --no-start --no-deps mysql
@@ -354,12 +426,18 @@ look_at_copy
 
 if [ "$command" != rollback ]; then
   go_back="Go back with: bash scripts/upgrade-mysql.sh rollback"
+  case "$data_state" in
+    older | prepared | unfinished) require_own_copy ;;
+  esac
   case "$data_state:$copy_state" in
     8.4:*)
       read_root_password
       if mysql_root "SELECT VERSION()" 2> /dev/null | grep -q '^8\.4\.'; then
         info "MySQL runs on 8.4 already. There is nothing to upgrade."
-        if [ "$copy_state" = complete ]; then
+        if [ "$copy_origin" = other ]; then
+          info "The volume $copy holds other data of MySQL 8.0, probably from before $volume
+  was created anew. If you miss data, look there: docs/UPGRADE_GUIDE.md"
+        elif [ "$copy_state" = complete ]; then
           info "The volume $copy is a complete copy of the data of 8.0, from before
   the upgrade. If you miss data, it is there. A rollback puts it back, and deletes what MySQL has now."
         fi
@@ -367,8 +445,12 @@ if [ "$command" != rollback ]; then
       fi
       die "MySQL 8.4 has changed this data, but does not answer. Start it with ./devstack start;
   it finishes an interrupted upgrade by itself. If that does not help: docs/UPGRADE_GUIDE.md
-  $([ "$copy_state" != complete ] || echo "$go_back
+  $([ "$copy_origin $copy_state" != "same complete" ] || echo "$go_back
   That loses everything written since the upgrade.")"
+      ;;
+    half-put-back:missing | half-put-back:interrupted)
+      die "Going back to 8.0 did not finish, and there is no complete copy any more.
+  Restore a backup into a new volume: docs/UPGRADE_GUIDE.md"
       ;;
     half-put-back:*)
       die "Going back to 8.0 did not finish. Do it again with: bash scripts/upgrade-mysql.sh rollback"
