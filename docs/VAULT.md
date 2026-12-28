@@ -97,9 +97,9 @@ Vault PKI Hierarchy
 
 ### Service Vault Integration
 
-**Core data tier services use Vault integration with AppRole authentication for credentials management.** AppRole migration for core services completed November 2025 (7 out of 16 Vault-integrated services, 43.75%).
+**All 16 services that read from Vault authenticate with AppRole.**
 
-#### Services Using AppRole Authentication (7)
+#### Services Using AppRole Authentication
 
 **Core Data Tier (Production-Ready):**
 
@@ -111,29 +111,14 @@ Vault PKI Hierarchy
 - ✅ Forgejo (`configs/forgejo/scripts/init-approle.sh`) - AppRole authentication
 - ✅ Reference API - FastAPI (`reference-apps/fastapi/app/services/vault.py`) - AppRole authentication
 
-**Security Benefit:** Zero root token usage in core services. Least-privilege role-based access control with 1-hour token TTL.
+**Infrastructure and Reference Apps:**
 
-#### Services Using VAULT_TOKEN (9)
+- ✅ PGBouncer - AppRole authentication
+- ✅ API-First, Golang, Node.js and Rust reference apps - AppRole authentication
+- ✅ Redis Exporter 1/2/3 - AppRole authentication
+- ✅ Vector (`configs/vector`) - AppRole authentication
 
-**Infrastructure & Reference Apps (Migration Planned):**
-
-- ⚠️ PGBouncer (`configs/pgbouncer/scripts/init.sh`) - Root token authentication
-- ⚠️ API-First (`reference-apps/fastapi-api-first`) - Root token authentication
-- ⚠️ Golang API (`reference-apps/golang-gin`) - Root token authentication
-- ⚠️ Node.js API (`reference-apps/nodejs-express`) - Root token authentication
-- ⚠️ Rust API (`reference-apps/rust-actix`) - Root token authentication
-- ⚠️ Redis Exporter 1/2/3 (`configs/redis-exporter`) - Root token authentication
-- ⚠️ Vector (`configs/vector`) - Root token authentication
-
-**Reason for Delay:** These services were deprioritized during Phase 1 to focus on core data tier. Migration planned for Phase 4+.
-
-#### AppRole Migration Roadmap
-
-- ✅ **Phase 1 (Nov 2025):** Core data tier services (7 services) - **COMPLETED**
-- 📋 **Phase 4.1 (Planned):** Reference applications (4 services) - Demonstrate best practices
-- 📋 **Phase 4.2 (Planned):** Infrastructure services (5 services) - Complete migration
-
-**Target:** 95%+ AppRole adoption (15/16 services, excluding Vector due to config complexity)
+**Security Benefit:** Least-privilege role-based access control with 1-hour token TTL.
 
 **How It Works (using PostgreSQL as example with AppRole):**
 

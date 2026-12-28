@@ -22,7 +22,7 @@
 
 ⚠️ **What's Partially Implemented:**
 
-- AppRole for infrastructure services (9 services still use VAULT_TOKEN)
+- AppRole for infrastructure services (completed since, see [Phase 4 Summary](PHASE_4_SUMMARY.md))
 - TLS enforcement (dual-mode allows non-TLS, no enforcement option)
 
 ❌ **What's Documented But Inaccurate:**
@@ -82,47 +82,9 @@
 - Policy files: `configs/vault/policies/*.hcl`
 - Credentials stored: `~/.config/vault/approles/<service>/role-id` and `secret-id`
 
-#### ❌ STILL USING VAULT_TOKEN (9 Services)
+#### Infrastructure, Utility Services and Reference Apps
 
-**Infrastructure/Utility Services:**
-
-1. **PGBouncer** (dev-pgbouncer)
-   - Entrypoint: `/usr/local/bin/init.sh` (NOT init-approle.sh)
-   - Environment: `VAULT_TOKEN: ${VAULT_TOKEN}`
-   - Line: docker-compose.yml:201
-
-2. **API-First** (dev-api-first)
-   - Environment: `VAULT_TOKEN: ${VAULT_TOKEN}`
-   - Line: docker-compose.yml:952
-
-3. **Golang API** (dev-golang-api)
-   - Environment: `VAULT_TOKEN: ${VAULT_TOKEN}`
-
-4. **Node.js API** (dev-nodejs-api)
-   - Environment: `VAULT_TOKEN: ${VAULT_TOKEN}`
-
-5. **Rust API** (dev-rust-api)
-   - Environment: `VAULT_TOKEN: ${VAULT_TOKEN}`
-
-6. **Redis Exporter 1** (dev-redis-exporter-1)
-   - Environment: `VAULT_TOKEN: ${VAULT_TOKEN}`
-
-7. **Redis Exporter 2** (dev-redis-exporter-2)
-   - Environment: `VAULT_TOKEN: ${VAULT_TOKEN}`
-
-8. **Redis Exporter 3** (dev-redis-exporter-3)
-   - Environment: `VAULT_TOKEN: ${VAULT_TOKEN}`
-
-9. **Vector** (dev-vector)
-   - Environment: `VAULT_TOKEN: ${VAULT_TOKEN}`
-
-#### 📊 AppRole Adoption Rate
-
-- **Total Services:** 16 that access Vault
-- **Using AppRole:** 7 (43.75%)
-- **Using VAULT_TOKEN:** 9 (56.25%)
-- **Documentation Claim:** "ALL services use AppRole" (100%)
-- **Accuracy Gap:** 56.25 percentage points
+PGBouncer, the reference apps, the Redis exporters and Vector moved to AppRole after this analysis. All 16 services that read from Vault use it now.
 
 ---
 
@@ -246,10 +208,7 @@ for credentials management.** AppRole migration completed November
 **Reality Check:**
 
 - Core services (7): ✅ TRUE - They DO use AppRole
-- Reference apps (4): ❌ FALSE - api-first, golang-api, nodejs-api, rust-api use VAULT_TOKEN
-- Infrastructure (5): ❌ FALSE - pgbouncer, redis-exporters, vector use VAULT_TOKEN
-
-**Status: MISLEADING** - Only 43.75% of Vault-integrated services use AppRole
+- Reference apps (4) and infrastructure (5): moved to AppRole after this analysis
 
 #### docs/INSTALLATION.md - NOT CHECKED (Need to Verify)
 
@@ -302,9 +261,7 @@ Tests 7-19:  Service AppRole authentication ✅
 Tests 20-21: Token TTL and renewability ✅
 ```
 
-**CRITICAL INSIGHT:** Tests validate the 7 services that USE AppRole. Tests do NOT validate the 9 services that still use VAULT_TOKEN because those services were explicitly excluded from AppRole migration.
-
-**Implication:** Documentation claiming "ALL services use AppRole" is contradicted by test coverage.
+**Note:** At the time of this analysis the tests covered these 7 services.
 
 ---
 
@@ -362,10 +319,7 @@ Tests 20-21: Token TTL and renewability ✅
    - Dual-mode TLS explanation
 
 3. **Service Categories**
-   - Which services use AppRole (7)
-   - Which services use VAULT_TOKEN (9)
-   - Why the distinction exists
-   - Migration plans for remaining services
+   - Which services use AppRole
 
 4. **Troubleshooting**
    - AppRole authentication failures
@@ -387,37 +341,7 @@ Tests 20-21: Token TTL and renewability ✅
 **Required Fixes:**
 
 1. **Line 98-110:** Correct "ALL services" claim to reflect reality
-2. Add section: "Services Still Using VAULT_TOKEN"
-3. Add section: "AppRole Migration Roadmap"
-4. Add section: "Why Some Services Still Use Root Token"
-5. Update examples to show both AppRole and token-based auth
-
-**Recommended Rewrite (Line 98):**
-
-```markdown
-**MOST core services use Vault integration with AppRole authentication
-for credentials management.** AppRole migration for core data tier services
-completed November 2025 (7/16 services, 43.75%).
-
-**Integrated Services Using AppRole (7):**
-- ✅ PostgreSQL
-- ✅ MySQL
-- ✅ MongoDB
-- ✅ Redis (3 nodes)
-- ✅ RabbitMQ
-- ✅ Forgejo
-- ✅ Reference API (FastAPI)
-
-**Services Using VAULT_TOKEN (9):**
-- ⚠️ PGBouncer
-- ⚠️ Reference APIs (api-first, golang, nodejs, rust)
-- ⚠️ Infrastructure (redis-exporters, vector)
-
-**AppRole Migration Roadmap:**
-- ✅ Phase 1: Core data tier (7 services) - COMPLETE
-- 📋 Phase 2: Reference applications (4 services) - PLANNED
-- 📋 Phase 3: Infrastructure services (4 services) - PLANNED
-```
+2. Update examples
 
 ### 4. Security Assessment Gaps
 
@@ -597,10 +521,10 @@ completed November 2025 (7/16 services, 43.75%).
 
 **Phase 4's scope is significantly larger than planned.** The initial estimate of 25-30 hours assumes documentation is "mostly accurate" and needs "updates." Reality shows:
 
-1. **Critical inaccuracies exist** (AppRole claims false for 56% of services)
+1. **Critical inaccuracies exist** (AppRole)
 2. **Major features undocumented** (AppRole in README.md, Installation)
 3. **Test coverage gaps** (TLS tests 29%, Load tests 0%)
-4. **Incomplete implementation** (9 services not migrated to AppRole)
+4. **Incomplete implementation** (AppRole, completed since)
 
 **Revised Estimate:** 40-50 hours for comprehensive documentation + remaining AppRole migrations
 

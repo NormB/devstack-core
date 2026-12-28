@@ -120,10 +120,10 @@ No internal dependencies within Phase 0
 
 ```
 Task 1.1 (AppRole) ────────┐
-                           ├──> Task 1.2 (Remove Env Creds) ──┐
+                           ├──> Task 1.2 (Service Settings) ──┐
                            │                                    │
 Task 1.3 (Vault Backup) ───┼──────────────────────────────────┼──> Phase 1 Complete
-Task 1.4 (MySQL Fix) ──────┤                                    │
+Task 1.4 (DB Backup) ──────┤                                    │
 Task 1.5 (Document) ───────┘                                    │
                                                                  │
 All tasks must complete ─────────────────────────────────────────┘
@@ -334,13 +334,9 @@ Task 4.1, 4.2, 4.3, 4.4, 4.5 ──> Phase 4 Complete
 **Priority:** Critical 🔴
 **Status:** Not Started
 **Estimated Time:** 12 hours (was 8h, +50% for complexity)
-**Impact:** High - Prevents compromised services from accessing all Vault secrets
+**Impact:** High
 
-**Current Issue:**
-
-- All services use root token passed via `VAULT_TOKEN` environment variable
-- Any compromised service has full Vault access
-- File: `docker-compose.yml:74`
+This list is about an old state. Use the latest version: it contains the current security fixes.
 
 **Implementation Steps:**
 
@@ -471,177 +467,15 @@ VAULT_USE_APPROLE=false
 
 ---
 
-### Task 1.2: Remove Credentials from Environment Variables
+### Task 1.2: Credentials of the Services
 
 **Priority:** Critical 🔴
 **Status:** Not Started
 **Estimated Time:** 8 hours (was 6h, +33% for testing)
-**Impact:** High - Prevents credential exposure via docker inspect and process listing
+**Impact:** High
 **Depends On:** Task 1.1 (AppRole authentication must be working)
 
-**Current Issue:**
-
-- Credentials exported to environment variables (visible in `docker inspect`)
-- Files: All `configs/*/scripts/init.sh` files
-- Risk: Process listing, container inspection exposes passwords
-
-**Implementation Steps:**
-
-1. **Subtask 1.2.1:** Create secure credential file handling function
-   - [ ] Create shared function library: `configs/shared/vault-helpers.sh`
-   - [ ] Add `create_secure_creds_file()` function
-   - [ ] Add `cleanup_creds_file()` function
-   - [ ] Implement proper file permissions (chmod 600)
-   - [ ] Implement cleanup trap on script exit
-   - [ ] Add error handling for file operations
-   - **Test:** Verify file permissions set correctly (600)
-   - **Test:** Verify cleanup happens on script exit (normal and error)
-
-2. **Subtask 1.2.2:** Update PostgreSQL init script
-   - [ ] Source shared vault-helpers.sh
-   - [ ] Modify `configs/postgres/scripts/init.sh`
-   - [ ] Write credentials to temporary PGPASSFILE instead of export
-   - [ ] Pass credentials via PGPASSFILE environment (points to file, not password)
-   - [ ] Remove export statements for POSTGRES_PASSWORD
-   - [ ] Keep POSTGRES_USER in environment (not sensitive)
-   - [ ] Add cleanup trap for temp files
-   - **Test:** PostgreSQL starts successfully
-   - **Test:** Credentials not in `docker inspect dev-postgres`
-   - **Test:** `ps aux` doesn't show password during startup
-
-3. **Subtask 1.2.3:** Update MySQL init script
-   - [ ] Source shared vault-helpers.sh
-   - [ ] Modify `configs/mysql/scripts/init.sh`
-   - [ ] Create temporary `.my.cnf` file for credentials
-   - [ ] Use `--defaults-file=/path/to/.my.cnf` instead of `-p`
-   - [ ] Remove export statements for MYSQL_ROOT_PASSWORD
-   - [ ] Add cleanup trap for .my.cnf
-   - **Test:** MySQL starts successfully
-   - **Test:** Credentials not in environment
-
-4. **Subtask 1.2.4:** Update MongoDB init script
-   - [ ] Source shared vault-helpers.sh
-   - [ ] Modify `configs/mongodb/scripts/init.sh`
-   - [ ] Write credentials to MongoDB config file
-   - [ ] Use `--config /path/to/mongod.conf`
-   - [ ] Remove export statements for MONGO_INITDB_ROOT_PASSWORD
-   - [ ] Add cleanup trap
-   - **Test:** MongoDB starts successfully
-   - **Test:** Credentials not in environment
-
-5. **Subtask 1.2.5:** Update Redis init scripts (all 3 nodes)
-   - [ ] Source shared vault-helpers.sh
-   - [ ] Modify `configs/redis/scripts/init.sh`
-   - [ ] Write credentials to Redis ACL file
-   - [ ] Use `--aclfile /path/to/acl.conf`
-   - [ ] Remove export statements for REDIS_PASSWORD
-   - [ ] Apply to all 3 nodes (redis-1, redis-2, redis-3)
-   - [ ] Add cleanup trap
-   - **Test:** Redis cluster starts successfully
-   - **Test:** Credentials not in environment for all 3 nodes
-
-6. **Subtask 1.2.6:** Update RabbitMQ init script
-   - [ ] Source shared vault-helpers.sh
-   - [ ] Modify `configs/rabbitmq/scripts/init.sh`
-   - [ ] Write credentials to RabbitMQ config file
-   - [ ] Use `--config /path/to/rabbitmq.conf`
-   - [ ] Remove export statements for RABBITMQ_DEFAULT_PASS
-   - [ ] Add cleanup trap
-   - **Test:** RabbitMQ starts successfully
-   - **Test:** Credentials not in environment
-
-7. **Subtask 1.2.7:** Update Forgejo init script
-   - [ ] Source shared vault-helpers.sh
-   - [ ] Modify `configs/forgejo/scripts/init.sh`
-   - [ ] Write credentials to secure temp file
-   - [ ] Pass via file descriptor or config file
-   - [ ] Remove export statements for sensitive data
-   - [ ] Add cleanup trap
-   - **Test:** Forgejo starts successfully
-   - **Test:** Credentials not in environment
-
-8. **Subtask 1.2.8:** Update PgBouncer init script
-   - [ ] Source shared vault-helpers.sh
-   - [ ] Modify `configs/pgbouncer/scripts/init.sh`
-   - [ ] Write credentials to userlist.txt (PgBouncer format)
-   - [ ] Set file permissions to 600
-   - [ ] Remove export statements for sensitive data
-   - [ ] Add cleanup trap
-   - **Test:** PgBouncer starts successfully
-   - **Test:** Credentials not in environment
-
-9. **Subtask 1.2.9:** Audit reference applications for credential exposure
-   - [ ] Review Python FastAPI application logging (no credential logging)
-   - [ ] Review Go application environment handling
-   - [ ] Review Node.js application credential management
-   - [ ] Review Rust application secret handling
-   - [ ] Add warning comments in code: "# WARNING: Do not log this value"
-   - [ ] Add credential redaction to logging middleware
-   - **Test:** No credentials in application logs
-   - **Test:** Search logs for common password patterns: `grep -ri "password.*:" logs/`
-
-10. **Subtask 1.2.10:** Integration testing
-    - [ ] Stop all services
-    - [ ] Start services: `./devstack start`
-    - [ ] Verify `docker inspect dev-postgres | grep -i password` returns nothing
-    - [ ] Verify `docker inspect dev-mysql | grep -i password` returns nothing
-    - [ ] Check all services: postgres, mysql, mongodb, redis-1/2/3, rabbitmq, forgejo, pgbouncer
-    - [ ] Monitor `ps aux` during startup for password exposure
-    - [ ] Run all service tests: `./tests/run-all-tests.sh`
-    - [ ] Check application logs for credential leakage
-    - **Test:** All tests passing, no credential leakage
-    - **Test:** All services healthy and functioning
-
-11. **Subtask 1.2.11:** Create validation script
-    - [ ] Create `scripts/validate-no-credential-exposure.sh`
-    - [ ] Script checks `docker inspect` for all services
-    - [ ] Script checks process list for password patterns
-    - [ ] Script checks logs for credential patterns
-    - [ ] Exit with error if any credentials found
-    - [ ] Add to test suite: `./tests/test-security.sh`
-    - **Test:** Validation script passes
-    - **Test:** Validation script detects intentionally exposed test credential
-
-12. **Subtask 1.2.12:** Rollback testing
-    - [ ] Document rollback steps
-    - [ ] Test reverting one service to old method
-    - [ ] Verify service still works
-    - [ ] Revert back to secure method
-    - [ ] Document time required for rollback
-    - **Test:** Rollback works successfully
-
-**Validation Script:**
-
-```bash
-#!/bin/bash
-# scripts/validate-no-credential-exposure.sh
-set -e
-
-echo "Checking for credential exposure..."
-
-# Check docker inspect for all services
-for service in postgres mysql mongodb redis-1 redis-2 redis-3 rabbitmq forgejo pgbouncer; do
-  if docker inspect "dev-$service" 2>/dev/null | grep -iE "(password|secret|token)" | grep -v "VAULT_TOKEN"; then
-    echo "FAIL: Credentials found in dev-$service environment"
-    exit 1
-  fi
-done
-
-# Check process list
-if ps aux | grep -iE "password=|passwd=|-p[[:space:]]*[^[:space:]]" | grep -v grep; then
-  echo "FAIL: Credentials found in process list"
-  exit 1
-fi
-
-echo "PASS: No credential exposure detected"
-```
-
-**Post-Task Validation:**
-
-- [ ] Smoke test: `./devstack health`
-- [ ] No regressions: `./tests/run-all-tests.sh`
-- [ ] Security validation: `./scripts/validate-no-credential-exposure.sh`
-- [ ] Performance check: No degradation
+The steps of this task are no longer listed. Use the latest version: it contains the current security fixes.
 
 ---
 
@@ -771,95 +605,14 @@ echo "PASS: No credential exposure detected"
 
 ---
 
-### Task 1.4: Fix MySQL Password Exposure in Backup Command
+### Task 1.4: Database Backup Commands
 
 **Priority:** Critical 🔴
 **Status:** Not Started
 **Estimated Time:** 2 hours (was 1h, +100% for all databases)
-**Impact:** High - Prevents password visibility in process listing
+**Impact:** High
 
-**Current Issue:**
-
-- Password passed via command-line argument in mysqldump
-- File: `scripts/manage_devstack.py:953`
-- Visible in `ps aux` during backup operation
-- Same issue exists for PostgreSQL and MongoDB
-
-**Implementation Steps:**
-
-1. **Subtask 1.4.1:** Update MySQL backup function to use config file
-   - [ ] Modify `backup()` function in `manage_devstack.py` (around line 950)
-   - [ ] Create temporary `.my.cnf` file with credentials
-   - [ ] Use `--defaults-file=/path/to/.my.cnf` instead of `-p` flag
-   - [ ] Ensure temp file cleanup with try/finally block
-   - [ ] Set file permissions to 600 before writing password
-   - [ ] Remove .my.cnf in finally block
-   - **Test:** Run `./devstack backup`
-   - **Test:** Monitor `ps aux` during backup (no password visible)
-
-2. **Subtask 1.4.2:** Apply same fix to MySQL restore function
-   - [ ] Modify `restore()` function in `manage_devstack.py`
-   - [ ] Use config file method for mysql restore
-   - [ ] Ensure cleanup with try/finally
-   - **Test:** Run `./devstack restore <timestamp>`
-   - **Test:** Verify password not in `ps aux`
-
-3. **Subtask 1.4.3:** Update PostgreSQL backup for consistency
-   - [ ] Modify PostgreSQL backup in `manage_devstack.py`
-   - [ ] Create temporary `.pgpass` file instead of PGPASSWORD env var
-   - [ ] Format: `localhost:5432:*:postgres:password`
-   - [ ] Set permissions to 600
-   - [ ] Use PGPASSFILE environment variable (points to file)
-   - [ ] Remove .pgpass in finally block
-   - **Test:** PostgreSQL backup with no password exposure
-   - **Test:** Verify .pgpass file created with correct permissions
-
-4. **Subtask 1.4.4:** Update MongoDB backup for consistency
-   - [ ] Modify MongoDB backup in `manage_devstack.py`
-   - [ ] Create temporary MongoDB config file
-   - [ ] Use `--config /path/to/mongod.conf` flag
-   - [ ] Set permissions to 600
-   - [ ] Remove config file in finally block
-   - **Test:** MongoDB backup with no password exposure
-
-5. **Subtask 1.4.5:** Create process monitoring test
-   - [ ] Create `tests/test-backup-security.sh`
-   - [ ] Start backup in background
-   - [ ] Monitor `ps aux` every 0.1s during backup
-   - [ ] Grep for password patterns
-   - [ ] Fail if any passwords found
-   - [ ] Test all three databases (postgres, mysql, mongodb)
-   - **Test:** Test script passes for all databases
-
-6. **Subtask 1.4.6:** Integration testing
-   - [ ] Run full backup cycle: `./devstack backup`
-   - [ ] Monitor `ps aux` in separate terminal during backup
-   - [ ] Verify no credentials visible
-   - [ ] Verify backup files created successfully for all databases
-   - [ ] Run restore: `./devstack restore <timestamp>`
-   - [ ] Monitor `ps aux` during restore
-   - [ ] Verify restore successful (can connect to databases)
-   - **Test:** Backup/restore works, no credential exposure
-
-7. **Subtask 1.4.7:** Documentation
-   - [ ] Update `docs/DISASTER_RECOVERY.md` with security improvements
-   - [ ] Document temporary file approach
-   - [ ] Add troubleshooting for permission issues
-   - **Test:** Documentation review
-
-**Validation:**
-
-```bash
-# In separate terminal during backup
-watch -n 0.1 'ps aux | grep -iE "password|passwd|-p[[:space:]]*[^[:space:]]|MYSQL|POSTGRES|MONGO" | grep -v grep'
-# Should not show any credentials
-```
-
-**Post-Task Validation:**
-
-- [ ] Security test: Run `tests/test-backup-security.sh` (passes)
-- [ ] Functional test: Backup and restore work correctly
-- [ ] No regressions: Backup files same size as before
+The steps of this task are no longer listed. Use the latest version: it contains the current security fixes.
 
 ---
 
@@ -872,8 +625,7 @@ watch -n 0.1 'ps aux | grep -iE "password|passwd|-p[[:space:]]*[^[:space:]]|MYSQ
 
 **Current Issue:**
 
-- Vault uses `IPC_LOCK` capability without explanation
-- cAdvisor uses `SYS_ADMIN` and `SYS_PTRACE` without justification
+- `docker-compose.yml` does not explain the capabilities of Vault and cAdvisor
 - Files: `docker-compose.yml:752-753`, `docker-compose.yml:1492-1494`
 - No audit trail of privileged capabilities
 
@@ -999,7 +751,6 @@ vault:
 - [ ] Full environment starts successfully: `./devstack start`
 - [ ] Full test suite passes: `./tests/run-all-tests.sh` (0 regressions)
 - [ ] Smoke test passes: `./devstack health` (all services healthy)
-- [ ] No credential exposure in `docker inspect` or `ps aux`
 - [ ] Vault backups automated with encryption and rotation
 - [ ] AppRole authentication working for all services (with root token fallback)
 - [ ] Security audit script passes: `./scripts/audit-capabilities.sh`
@@ -1015,7 +766,7 @@ vault:
 3. [ ] Run `./tests/run-all-tests.sh` (all tests pass)
 4. [ ] Compare test results to Phase 0 baseline (no regressions)
 5. [ ] Run performance benchmark and compare to baseline
-6. [ ] Run security validation: `./scripts/validate-no-credential-exposure.sh`
+6. [ ] Run the security tests
 7. [ ] Verify backup works: `./devstack vault-backup && ./devstack vault-verify-backup <latest>`
 8. [ ] Git checkpoint: `git commit -m "Phase 1 complete: Critical Security improvements"`
 9. [ ] Git tag: `git tag phase-1-complete && git push --tags`

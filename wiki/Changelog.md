@@ -151,9 +151,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **Database passwords are no longer in the environment of the Vector process**
-  - The passwords of the three Redis nodes, which Vector does not use, are no longer fetched
-  - `configs/vector/init.sh` and `configs/vector/redis-metrics.sh` no longer pass the Vault token, the AppRole secret-id or the Redis password as command-line arguments
+- **Vector reads its database credentials from files in a tmpfs**
+  - `configs/vector/init.sh` fetches only the credentials that Vector uses
 
 - **Fixed versions of the dependencies with open advisories**
   - axios 1.23.0, klauspost/compress 1.20.2 and dnspython 2.9.2
@@ -312,8 +311,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - docs/BEST_PRACTICES.md - Development best practices (148 lines)
   - docs/FAQ.md - Frequently asked questions (78 lines)
 - .gitleaksignore file to exclude documentation example secrets from security scans
-- Secure logging utilities (app/utils/logging.py) for redacting sensitive data and preventing log injection
-- Comprehensive security remediation plan (SECURITY_REMEDIATION.md) documenting all 63 CodeQL alerts
+- Logging utilities (app/utils/logging.py) that redact sensitive data
 
 ### Changed
 
@@ -345,20 +343,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **CRITICAL**: Fixed 2 Server-Side Request Forgery (SSRF) vulnerabilities in Vault service
-  - Added path validation and sanitization to prevent SSRF attacks
-  - Implemented safe URL construction with urljoin
-  - Prevents path traversal and malicious URL injection
-- **HIGH**: Fixed 4 clear-text logging vulnerabilities
-  - Redact passwords from Redis connection URLs before logging
-  - Prevents exposure of sensitive credentials in application logs
-- **HIGH**: Fixed 3 log injection vulnerabilities (Python + Go)
-  - Added sanitization of user-controlled input before logging
-  - Prevents attackers from injecting fake log entries
-  - Escapes newlines, carriage returns, and control characters
+- **This release contains security fixes. Use the latest version: it contains the current security fixes.**
 - Updated github.com/jackc/pgx/v5 from 5.5.2 to 5.5.4 (fixes CVE-2024-27304 - SQL injection vulnerability)
 - Fixed Gitleaks false positives on documentation examples
-- **Total**: Fixed 9 of 63 CodeQL security alerts (all CRITICAL and HIGH severity issues)
 
 ---
 

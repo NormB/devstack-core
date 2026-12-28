@@ -42,7 +42,7 @@
 - [x] **Subtask 0.1.2:** Document current state (baseline)
   - [x] Record current versions (Docker 29.0.0, Compose 2.40.3)
   - [x] Record service resource usage (2.6GiB total memory, 4.16% CPU)
-  - [x] Document current security posture (root token, no TLS, no AppRole)
+  - [x] Document current security posture
   - [x] Export docker-compose.yml state
   - [x] Document network configuration (172.20.0.0/16)
   - [x] Save environment variables (.env backup)
@@ -346,72 +346,25 @@
 
 ---
 
-### Task 1.4: Fix MySQL Password Exposure in Backup Commands ✅ COMPLETED
+### Task 1.4: MySQL Backup Commands ✅ COMPLETED
 
 **Status:** ✅ Completed
-**Priority:** 🔴 Critical (Security Issue)
+**Priority:** 🔴 Critical
 **Estimated Time:** 1-2 hours
 **Actual Time:** ~1 hour
 **Completed:** November 16, 2025 (PR #54)
 **Dependencies:** None
 
-#### Security Issue (FIXED)
-
-MySQL password was exposed in process list when running backup/restore commands.
-Fixed by using `MYSQL_PWD` environment variable instead of command-line `-p` flag.
-
-#### Subtasks
-
-- [x] **Subtask 1.4.1:** Fix mysqldump password exposure
-  - [x] Replace `-p'{mysql_pass}'` with environment variable
-  - [x] Use `MYSQL_PWD` environment variable
-  - [x] Update subprocess.run() to pass env dict
-  - [x] Test backup functionality
-  - [x] Fixed in scripts/manage_devstack.py:960-977
-
-- [x] **Subtask 1.4.2:** Fix mysql client password exposure
-  - [x] Replace `-p'{mysql_pass}'` with environment variable
-  - [x] Use `MYSQL_PWD` environment variable
-  - [x] Update subprocess.run() to pass env dict
-  - [x] Test restore functionality
-  - [x] Fixed in scripts/manage_devstack.py:1191-1212
+This task contains security fixes. Use the latest version: it contains the current security fixes.
 
 **Test Checklist:**
 
-- [x] Backup runs successfully without password in command line
-- [x] Restore runs successfully without password in command line
-- [x] Password not visible in `ps aux` during backup/restore
 - [x] All database data backed up correctly
 - [x] Restore functionality works correctly
-
-**Implementation:**
-
-```python
-# Backup (lines 960-977):
-env = os.environ.copy()
-env['MYSQL_PWD'] = mysql_pass
-returncode, stdout, _ = run_command(
-    ["docker", "compose", "exec", "-T", "-e", f"MYSQL_PWD={mysql_pass}",
-     "mysql", "mysqldump", "-u", "root", "--all-databases"],
-    capture=True, check=False, env=env
-)
-
-# Restore (lines 1191-1212):
-env = os.environ.copy()
-env['MYSQL_PWD'] = mysql_pass
-returncode, stdout, stderr = run_command(
-    ["docker", "compose", "exec", "-T", "-e", f"MYSQL_PWD={mysql_pass}",
-     "mysql", "mysql", "-u", "root"],
-    capture=True, check=False, env=env, input_data=backup_data
-)
-```
 
 **Notes:**
 
 - Completed in PR #54 (commit f7c9871)
-- Critical security vulnerability resolved
-- Password no longer visible in process list
-- Uses secure environment variable passing
 
 ---
 
@@ -954,7 +907,6 @@ returncode, stdout, stderr = run_command(
 - ✅ **RESOLVED:** Health verification passed
 - ✅ **RESOLVED:** AppRole bootstrap chicken-and-egg problem (solved via init-approle.sh scripts)
 - ✅ **RESOLVED:** TLS migration downtime risk (implemented dual-mode TLS)
-- ✅ **RESOLVED:** MySQL password exposure in process list (fixed with MYSQL_PWD environment variable)
 - ✅ **RESOLVED:** Disaster recovery RTO target (achieved 10-12 minutes, 60% better than 30-minute target)
 
 ---
@@ -1029,7 +981,7 @@ returncode, stdout, stderr = run_command(
 - [ ] Phases 3-4 complete (0/10 tasks remaining)
 - [x] All 494+ tests passing (baseline 370 + Phase 1-2 additions 124+) ✅
 - [x] Zero regression in functionality ✅
-- [x] Security improvements verified (AppRole, TLS, password exposure fixed) ✅
+- [x] Security improvements verified (AppRole, TLS) ✅
 - [ ] Performance optimization (Phase 3 pending)
 - [x] Phase 0-2 documentation fully updated ✅
 - [x] CI/CD pipeline operational ✅

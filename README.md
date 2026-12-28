@@ -143,20 +143,14 @@ When you run `./devstack vault-bootstrap`, the system:
 
 ### Which Services Use AppRole?
 
-**✅ Core Services (AppRole Enabled - 7 services):**
+All 16 services that read from Vault use AppRole:
 
 - PostgreSQL, MySQL, MongoDB
 - Redis Cluster (3 nodes)
 - RabbitMQ
 - Forgejo (Git)
-- Reference API (FastAPI)
-
-**⚠️ Infrastructure Services (Root Token - 9 services):**
-
+- Reference API (FastAPI) and the other reference apps (api-first, golang, nodejs, rust)
 - PGBouncer, Redis Exporters, Vector
-- Additional reference apps (api-first, golang, nodejs, rust)
-
-**Migration Roadmap:** Phase 4+ will migrate remaining services to AppRole for 95%+ coverage.
 
 ### How Services Authenticate
 
