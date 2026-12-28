@@ -132,7 +132,9 @@ check_data_version() {
   local data=/var/lib/mysql
   UPGRADE_OPTION=()
 
-  if [ -e "$data/.devstack-upgrade" ]; then
+  if [ -e "$data/.devstack-rollback" ]; then
+    log_error "Going back to MySQL 8.0 did not finish. Do it again with: bash scripts/upgrade-mysql.sh rollback"
+  elif [ -e "$data/.devstack-upgrade" ]; then
     UPGRADE_OPTION=(--upgrade=FORCE)
   elif [ ! -d "$data/mysql" ]; then
     log_info "No data yet, MySQL will create it"
