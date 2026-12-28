@@ -150,7 +150,7 @@ PGPASSWORD=$(vault kv get -field=password secret/postgres) \
 
 ### MySQL
 
-MySQL 8.0.46 for legacy application support.
+MySQL 8.4.13.1 for legacy application support.
 
 #### Credentials (Vault-Managed)
 

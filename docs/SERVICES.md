@@ -25,7 +25,7 @@ Detailed documentation for all DevStack Core services including infrastructure, 
 |---------|---------|---------|---------|--------------|
 | **PostgreSQL** | 18 | 5432 | Git storage + dev database | pg_isready |
 | **PgBouncer** | latest | 6432 | Connection pooling | psql test |
-| **MySQL** | 8.0.46 | 3306 | Legacy database support | mysqladmin ping |
+| **MySQL** | 8.4.13.1 | 3306 | Legacy database support | mysqladmin ping |
 | **Redis Cluster** | 7.4-alpine | 6379 (non-TLS), 6390 (TLS), 16379 (cluster bus) | Distributed cache (3 nodes) | redis-cli ping |
 | **RabbitMQ** | 4.4-management-alpine | 5672, 15672 | Message queue + UI | rabbitmq-diagnostics |
 | **MongoDB** | 8.0 | 27017 | NoSQL database | mongosh ping |
@@ -538,7 +538,7 @@ const pool = new Pool({
 
 **Configuration:**
 
-- Image: `mysql:8.0.46`
+- Image: `mysql:8.4.13.1`
 - **Credentials:** Auto-fetched from Vault at startup via `configs/mysql/scripts/init.sh`
   - Stored in Vault at `secret/mysql`
   - Fields: `root_password`, `user`, `password`, `database`

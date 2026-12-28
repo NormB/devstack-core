@@ -498,6 +498,26 @@ jobs:
       - name: Test devstack backup and restore
         run: bash tests/test-backup-roundtrip.sh
 
+  mysql-upgrade:
+    name: MySQL Upgrade
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install the dependencies of the devstack command
+        run: pip install -r scripts/requirements.txt
+
+      # Upgrades a filled MySQL 8.0 to 8.4, goes back, and compares the data.
+      - name: Test scripts/upgrade-mysql.sh
+        run: bash tests/test-mysql-upgrade.sh
+
   test-summary:
     name: Test Summary
     runs-on: ubuntu-latest
@@ -511,6 +531,7 @@ jobs:
       - unit-tests
       - integration-test
       - backup-roundtrip
+      - mysql-upgrade
     if: always()
 
     steps:
@@ -555,6 +576,11 @@ jobs:
 
           if [ "${{ needs.backup-roundtrip.result }}" != "success" ]; then
             echo "❌ Backup and restore test failed"
+            failed=1
+          fi
+
+          if [ "${{ needs.mysql-upgrade.result }}" != "success" ]; then
+            echo "❌ MySQL upgrade test failed"
             failed=1
           fi
 

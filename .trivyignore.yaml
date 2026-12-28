@@ -33,12 +33,10 @@ vulnerabilities:
       rebuilds gosu.
     expired_at: 2027-01-15
 
-  # Checked 2026-12-05 with Trivy 0.74.0 (linux/amd64): mysql:8.0.46,
-  # mysql:8.4 (8.4.13.1) and mysql:9.7 (9.7.4.1) all ship certifi 2026.2.25
-  # in MySQL Shell. 8.0.46 is the last 8.0 tag (published 2026-05-05); the
-  # 8.0 line gets no more images, so on expiry the fix for this repository is
-  # a move to a maintained line (8.4 or 9.7, see the open mysql pull
-  # request), once that line's newest tag scans clean. Trivy's database now
+  # Checked 2026-12-05 with Trivy 0.74.0 (linux/amd64): mysql:8.4 (8.4.13.1,
+  # the tag in docker-compose.yml) and mysql:9.7 (9.7.4.1) ship certifi
+  # 2026.2.25 in MySQL Shell. On expiry, take the newest 8.4 tag if it scans
+  # clean. Trivy's database now
   # reports this advisory as CVE-2026-144304, with GHSA-6q48-6c7w-9gw2 (the
   # id this entry had) as its alias; the ignore file matches the primary id
   # only.

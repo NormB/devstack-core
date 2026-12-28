@@ -343,7 +343,7 @@ See [CONTRIBUTING.md](../.github/CONTRIBUTING.md) for guidelines on:
 ### Infrastructure Components
 
 - [PostgreSQL 18 Documentation](https://www.postgresql.org/docs/18/)
-- [MySQL 8.0 Documentation](https://dev.mysql.com/doc/refman/8.0/)
+- [MySQL 8.4 Documentation](https://dev.mysql.com/doc/refman/8.4/en/)
 - [MongoDB 8.0 Documentation](https://www.mongodb.com/docs/v8.0/)
 - [Redis 7.4 Documentation](https://redis.io/docs/)
 - [RabbitMQ 3.13 Documentation](https://www.rabbitmq.com/docs)

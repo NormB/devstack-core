@@ -125,7 +125,7 @@ profiles:
   #
   # SERVICES INCLUDED:
   #   All minimal services PLUS:
-  #   - mysql:      MySQL 8.0 for legacy application support
+  #   - mysql:      MySQL 8.4 for legacy application support
   #   - mongodb:    MongoDB 7 for NoSQL/document database needs
   #   - redis-2:    Redis cluster node 2 (slots 5461-10922)
   #   - redis-3:    Redis cluster node 3 (slots 10923-16383)

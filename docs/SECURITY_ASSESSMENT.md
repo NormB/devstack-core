@@ -361,7 +361,7 @@ For production deployment, implement:
 
 ```yaml
 postgres: postgres:18
-mysql: mysql:8.0.46
+mysql: mysql:8.4.13.1
 redis: redis:7.4-alpine3.21
 vault: hashicorp/vault:2.2
 ```
