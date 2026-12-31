@@ -2,7 +2,7 @@
 # Must match code-first implementation versions for compatibility
 
 # Core FastAPI dependencies
-fastapi==0.168.4
+fastapi==0.170.0
 uvicorn[standard]==0.58.0
 pydantic-settings==2.16.4
 slowapi==0.1.10  # Rate limiting
@@ -31,7 +31,7 @@ fastapi-cache2[redis]==0.2.2  # Response caching
 jinja2==3.1.6
 
 # RabbitMQ
-aio-pika==10.2.7
+aio-pika==10.2.8
 
 # Utilities
 python-json-logger==4.2.0
